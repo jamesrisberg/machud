@@ -1,6 +1,6 @@
 ---
 name: machud
-description: Control the user's MacHUD desktop from the shell — inspect window layouts, apply, preview or capture loadouts (one screen: which apps/pages go in which region of a display, plus the HUD setup), move windows into regions, drive the MacHUD tool dock (position, summon/dismiss sibling apps, drop files on them), place and arrange desktop widgets, park windows behind orbs, manage the menu bar, and open panels and the shared settings window. Use whenever the user asks to arrange windows, set up or switch a workspace, or move/configure the tool dock, desktop widgets or sibling HUD apps.
+description: "Control the user's MacHUD desktop from the shell — inspect window layouts, apply, preview or capture loadouts (one screen: which apps/pages go in which region of a display, plus the HUD setup), move windows into regions, drive the MacHUD tool dock (position, summon/dismiss sibling apps, drop files on them), place and arrange desktop widgets, park windows behind orbs, manage the menu bar, and open panels and the shared settings window. Use whenever the user asks to arrange windows, set up or switch a workspace, or move/configure the tool dock, desktop widgets or sibling HUD apps."
 ---
 
 # MacHUD control skill
