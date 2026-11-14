@@ -30,13 +30,18 @@ struct WindowLocator {
     }
 
     func screenIndex(containing frame: CGRect) -> Int? {
+        Self.screenIndex(containing: frame, frames: screens.map(\.frame))
+    }
+
+    nonisolated static func screenIndex(containing frame: CGRect, frames: [CGRect]) -> Int? {
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        if let i = screens.firstIndex(where: { $0.frame.contains(center) }) { return i }
+        if let i = frames.firstIndex(where: { $0.contains(center) }) { return i }
         func overlap(_ i: Int) -> CGFloat {
-            let r = screens[i].frame.intersection(frame)
+            let r = frames[i].intersection(frame)
             return r.isNull ? 0 : r.width * r.height
         }
-        return screens.indices.max { overlap($0) < overlap($1) }
+        guard let best = frames.indices.max(by: { overlap($0) < overlap($1) }), overlap(best) > 0 else { return nil }
+        return best
     }
 
     /// The display and desktop a window is on. A window on every desktop reports no desktop.
@@ -335,11 +340,17 @@ extension LoadoutEngine {
                     window.setCocoaFrame(frame)
                 }
             },
-            isOnScreen: { WindowList.onScreen().contains { $0.number == number } },
+            visibleDisplayID: {
+                guard let window = WindowList.onScreen().first(where: { $0.number == number }) else { return nil }
+                let currentScreens = NSScreen.screens
+                guard let index = WindowLocator.screenIndex(containing: window.frame, frames: currentScreens.map(\.frame)) else { return nil }
+                let id = currentScreens[index].displayID
+                return id == kCGNullDirectDisplay ? nil : id
+            },
             after: { seconds, body in
                 DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated { body() } }
             })
-        DesktopFetch.run(DesktopFetch.Request(home: from, desktop: space, target: job.rect, via: via),
+        DesktopFetch.run(DesktopFetch.Request(home: from, desktop: space, target: job.rect, targetDisplayID: target.displayID, via: via),
                          world: world, completion: completion)
     }
 

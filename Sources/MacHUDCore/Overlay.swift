@@ -1,4 +1,5 @@
 import AppKit
+import HUDKit
 
 /// Full-screen, click-through window that draws the active layout while dragging.
 final class OverlayController {
@@ -26,14 +27,17 @@ final class OverlayController {
         window?.orderOut(nil)
     }
 
-    private func makeWindow() -> NSWindow {
-        let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    func makeWindow() -> NSWindow {
+        // The shared hover window restores desktop membership when macOS strands a reused
+        // overlay on an earlier desktop. It never takes keyboard focus.
+        let w = HUDPanelWindow(contentRect: .zero, keyable: false, level: .screenSaver)
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
         w.ignoresMouseEvents = true
         w.level = .screenSaver
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        w.identifier = NSUserInterfaceItemIdentifier("machud.drag-overlay")
         w.isReleasedWhenClosed = false
         w.contentView = view
         window = w

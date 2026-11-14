@@ -21,8 +21,8 @@ enum DesktopFetch {
         /// The window once its desktop shows: how to put it in a frame (restoring it from the
         /// Dock first), or nil when accessibility cannot reach it or its app is gone.
         var reach: () -> ((CGRect) -> Void)?
-        /// Whether the window is on a desktop showing now.
-        var isOnScreen: () -> Bool
+        /// The physical display showing the window now; nil when it is not on screen.
+        var visibleDisplayID: () -> CGDirectDisplayID?
         var after: (_ seconds: TimeInterval, _ body: @escaping () -> Void) -> Void
     }
 
@@ -32,6 +32,8 @@ enum DesktopFetch {
         var desktop: Int
         /// The window's region.
         var target: CGRect
+        /// Physical display identity, independent of the order of connected screens.
+        var targetDisplayID: CGDirectDisplayID
         /// Where to park it on another display while `home` switches back, when the region is on
         /// `home` itself; nil when the region is on another display (the window moves there).
         var via: CGRect?
@@ -46,11 +48,18 @@ enum DesktopFetch {
     }
 
     static func run(_ request: Request, world: World, completion: @escaping (Outcome) -> Void) {
+        guard request.targetDisplayID != kCGNullDirectDisplay else {
+            completion(.failed("the target display is unknown"))
+            return
+        }
         let record = world.showing()
         guard record.indices.contains(request.home), record[request.home] != nil else {
             completion(.failed("which desktop \(world.displayName(request.home)) is showing is unknown"))
             return
         }
+        // AX enumeration can change while desktops switch. Keep the reached window rather
+        // than silently skipping the return from the staging display when a lookup fails.
+        var reachedWindow: ((CGRect) -> Void)?
 
         /// Put every display back on its recorded desktop; nil when that worked, else what was
         /// left where. Putting one display back can move another one already checked, so a
@@ -98,14 +107,18 @@ enum DesktopFetch {
         /// The one way out once a keystroke has been typed.
         func finish(_ failure: String?) {
             restore { left in
-                if let left {
-                    completion(.leftOnAnotherDesktop(failure.map { "\($0); \(left)" } ?? left))
-                    return
-                }
-                if let failure { completion(.failed(failure)); return }
-                if request.via != nil { world.reach()?(request.target) }
+                // Return a staged window even if desktop restoration failed. The restoration
+                // error still wins, after the return placement has had time to settle.
+                if request.via != nil { reachedWindow?(request.target) }
                 world.after(0.3) {
-                    completion(world.isOnScreen() ? .fetched : .failed("it stayed on desktop \(request.desktop)"))
+                    if let left {
+                        completion(.leftOnAnotherDesktop(failure.map { "\($0); \(left)" } ?? left))
+                    } else if let failure {
+                        completion(.failed(failure))
+                    } else {
+                        completion(world.visibleDisplayID() == request.targetDisplayID ? .fetched
+                            : .failed("it did not reach the requested display and desktop (from desktop \(request.desktop))"))
+                    }
                 }
             }
         }
@@ -113,6 +126,7 @@ enum DesktopFetch {
         world.switchTo(request.desktop, request.home) { result in
             if case .failure(let error) = result { finish(error.message); return }
             guard let place = world.reach() else { finish("accessibility cannot reach it"); return }
+            reachedWindow = place
             place(request.via ?? request.target)
             world.after(0.3) { finish(nil) }
         }

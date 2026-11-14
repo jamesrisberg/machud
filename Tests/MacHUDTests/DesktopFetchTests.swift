@@ -18,6 +18,7 @@ final class DesktopFetchTests: XCTestCase {
         var reachable = true
         var placed: [CGRect] = []
         var onScreen = true
+        var visibleDisplayID: CGDirectDisplayID = 42
 
         var fetchWorld: DesktopFetch.World {
             DesktopFetch.World(
@@ -35,9 +36,12 @@ final class DesktopFetchTests: XCTestCase {
                 },
                 reach: { [unowned self] in
                     guard self.reachable else { return nil }
-                    return { self.placed.append($0) }
+                    return { frame in
+                        self.placed.append(frame)
+                        self.visibleDisplayID = frame.minX >= 2000 ? 7 : 42
+                    }
                 },
-                isOnScreen: { [unowned self] in self.onScreen },
+                visibleDisplayID: { [unowned self] in self.onScreen ? self.visibleDisplayID : nil },
                 after: { _, body in body() })
         }
     }
@@ -49,7 +53,7 @@ final class DesktopFetchTests: XCTestCase {
     /// display while DELL switches back.
     private func fetch(_ world: World, via: CGRect? = nil) -> DesktopFetch.Outcome? {
         var outcome: DesktopFetch.Outcome?
-        DesktopFetch.run(DesktopFetch.Request(home: 0, desktop: 1, target: target, via: via ?? parked),
+        DesktopFetch.run(DesktopFetch.Request(home: 0, desktop: 1, target: target, targetDisplayID: 42, via: via ?? parked),
                          world: world.fetchWorld) { outcome = $0 }
         return outcome
     }
@@ -62,6 +66,71 @@ final class DesktopFetchTests: XCTestCase {
         XCTAssertEqual(switches(world), ["0:1", "0:3"])
         XCTAssertEqual(world.placed, [parked, target], "parked on the other display, then moved home")
         XCTAssertEqual(world.showing, [3, 1])
+    }
+
+    func testTheReachedWindowReturnsHomeWhenAXEnumerationChangesDuringTheSwitch() {
+        let world = World()
+        var fetchWorld = world.fetchWorld
+        let reach = fetchWorld.reach
+        var lookups = 0
+        fetchWorld.reach = {
+            lookups += 1
+            return lookups == 1 ? reach() : nil
+        }
+        var outcome: DesktopFetch.Outcome?
+        DesktopFetch.run(.init(home: 0, desktop: 1, target: target, targetDisplayID: 42, via: parked), world: fetchWorld) { outcome = $0 }
+        XCTAssertEqual(outcome, .fetched)
+        XCTAssertEqual(world.placed, [parked, target], "a visible window on the laptop is not the completed transfer")
+        XCTAssertEqual(lookups, 1, "keep the reached window through the display handoff")
+        XCTAssertEqual(world.showing, [3, 1])
+    }
+
+    func testAStagedWindowReturnsHomeEvenWhenRestoringTheDesktopFails() {
+        let world = World()
+        world.script = [nil, { _, _ in .failure(.shortcutDisabled) }, { _, _ in .failure(.shortcutDisabled) }]
+        guard case .leftOnAnotherDesktop = fetch(world) else { return XCTFail("the failed desktop restore must be reported") }
+        XCTAssertEqual(world.placed, [parked, target], "do not leave the window parked on the laptop after a failed switch")
+    }
+
+    func testAWindowVisibleOnTheLaptopIsNotACompletedMonitorTransfer() {
+        let world = World()
+        var fetchWorld = world.fetchWorld
+        // Simulate an app accepting the staging move but refusing to move back.
+        fetchWorld.reach = {
+            { frame in
+                world.placed.append(frame)
+                world.visibleDisplayID = 7
+            }
+        }
+        var outcome: DesktopFetch.Outcome?
+        DesktopFetch.run(.init(home: 0, desktop: 1, target: target, targetDisplayID: 42, via: parked), world: fetchWorld) { outcome = $0 }
+        guard case .failed = outcome else { return XCTFail("being visible on the laptop must not count as fetched onto the monitor") }
+    }
+
+    func testATransferWithoutAnIntermediateDisplayPlacesTheWindowOnlyOnce() {
+        let world = World()
+        var outcome: DesktopFetch.Outcome?
+        DesktopFetch.run(.init(home: 0, desktop: 1, target: parked, targetDisplayID: 7, via: nil), world: world.fetchWorld) { outcome = $0 }
+        XCTAssertEqual(outcome, .fetched)
+        XCTAssertEqual(world.placed, [parked])
+        XCTAssertEqual(world.showing, [3, 1])
+    }
+
+    func testFailedRestorationWaitsForTheReturnPlacementToSettle() {
+        let world = World()
+        world.script = [nil, { _, _ in .failure(.shortcutDisabled) }, { _, _ in .failure(.shortcutDisabled) }]
+        var fetchWorld = world.fetchWorld
+        var pending: [() -> Void] = []
+        fetchWorld.after = { _, body in pending.append(body) }
+        var outcome: DesktopFetch.Outcome?
+        DesktopFetch.run(.init(home: 0, desktop: 1, target: target, targetDisplayID: 42, via: parked), world: fetchWorld) { outcome = $0 }
+        XCTAssertEqual(world.placed, [parked])
+        pending.removeFirst()()
+        XCTAssertNil(outcome, "wait for the window's return even when the desktop restore failed")
+        XCTAssertEqual(world.placed, [parked, target])
+        guard !pending.isEmpty else { return XCTFail("return placement did not get a settle step") }
+        pending.removeFirst()()
+        guard case .leftOnAnotherDesktop = outcome else { return XCTFail("restoration failure must remain a failure") }
     }
 
     func testAWindowAccessibilityCannotReachStillSwitchesBack() {
@@ -119,6 +188,15 @@ final class DesktopFetchTests: XCTestCase {
         XCTAssertTrue(world.switches.isEmpty, "no keystroke")
     }
 
+    func testAnUnknownTargetDisplayStartsNothing() {
+        let world = World()
+        var outcome: DesktopFetch.Outcome?
+        DesktopFetch.run(.init(home: 0, desktop: 1, target: target, targetDisplayID: 0, via: parked), world: world.fetchWorld) { outcome = $0 }
+        guard case .failed = outcome else { return XCTFail("unknown target display must be refused") }
+        XCTAssertTrue(world.switches.isEmpty)
+        XCTAssertTrue(world.placed.isEmpty)
+    }
+
     /// A keystroke typed late (System Events answering long after a quick keystroke would) is
     /// waited for: the fetch reports only once it has landed, and ends on the recorded desktop.
     func testALateKeystrokeIsWaitedFor() {
@@ -136,7 +214,7 @@ final class DesktopFetchTests: XCTestCase {
                 done(.success(desktop))
             }
         }
-        DesktopFetch.run(DesktopFetch.Request(home: 0, desktop: 1, target: target, via: parked), world: fetchWorld) {
+        DesktopFetch.run(DesktopFetch.Request(home: 0, desktop: 1, target: target, targetDisplayID: 42, via: parked), world: fetchWorld) {
             outcome = $0
             showingWhenReported = world.showing
         }

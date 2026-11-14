@@ -6,6 +6,10 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Shift-drag placement zones recover onto the desktop you are using.
+- Loadout transfers return windows from the staging monitor and verify that they reached the requested display.
+
 ## [0.5.2] - 2026-11-14
 
 ### Added
