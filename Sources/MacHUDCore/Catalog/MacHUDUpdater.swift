@@ -38,14 +38,16 @@ final class MacHUDUpdater: NSObject, SPUStandardUserDriverDelegate {
         controller.updater.automaticallyChecksForUpdates.toggle()
     }
 
-    var supportsGentleScheduledUpdateReminders: Bool { true }
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
-    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
+    nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
                                                    state: SPUUserUpdateState) {
-        if !state.userInitiated { pendingVersion = update.displayVersionString }
+        if !state.userInitiated {
+            MainActor.assumeIsolated { pendingVersion = update.displayVersionString }
+        }
     }
 
-    func standardUserDriverWillFinishUpdateSession() {
-        pendingVersion = nil
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        MainActor.assumeIsolated { pendingVersion = nil }
     }
 }
