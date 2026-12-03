@@ -24,6 +24,7 @@ final class AppsTabModel: ObservableObject {
 
     @Published var rows: [Row] = []
     @Published var selfUpdate: SelfUpdate?
+    var checkForAppUpdate: (() -> Bool)?
     @Published var selected: Set<String> = []
     @Published var catalogNote = ""
     @Published var catalogError: String?
@@ -72,8 +73,11 @@ struct AppsTabView: View {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
                     Text("MacHUD \(update.available) is available (you have \(update.current)).")
                     Spacer()
-                    Button("Download") { if let page = update.page { NSWorkspace.shared.open(page) } }
-                        .disabled(update.page == nil)
+                    if let check = model.checkForAppUpdate {
+                        Button("Update MacHUD…") { _ = check() }
+                    } else if let page = update.page {
+                        Link("Download", destination: page)
+                    }
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))

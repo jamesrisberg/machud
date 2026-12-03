@@ -11,12 +11,13 @@ let package = Package(
         .package(path: "../hudkit/Kits/BrainKit"),
         .package(path: "../hudkit/Kits/VoiceKit"),
         .package(path: "../speakfree"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.1"),
     ],
     targets: [
         // Everything except the process entry point, so tests and other targets can link it.
         .target(
             name: "MacHUDCore",
-            dependencies: [.product(name: "HUDKit", package: "hudkit")],
+            dependencies: [.product(name: "HUDKit", package: "hudkit"), .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/MacHUDCore"
         ),
         .executableTarget(
@@ -24,7 +25,8 @@ let package = Package(
             dependencies: ["MacHUDCore"],
             path: "Sources/MacHUD",
             // Info.plist and machud.json: assembled into the bundle by hud-build.sh.
-            exclude: ["Resources"]
+            exclude: ["Resources"],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         // The voice host: notch orb, dictation, agent and speech. Runs as MacHUD's child
         // process (Contents/Helpers/MacHUDVoice) so a model crash never takes down layouts.

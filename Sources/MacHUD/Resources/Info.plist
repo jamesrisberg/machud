@@ -13,6 +13,10 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>SUFeedURL</key><string>https://jamesrisberg.github.io/machud/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>gevTHbz2KaRAg6UKJ2TObA8SIztthQqGl/4Xq/HQHVQ=</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>MacHUD asks apps to open a window when a loadout needs one.</string>
     <key>NSHighResolutionCapable</key><true/>

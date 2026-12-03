@@ -103,6 +103,14 @@ final class CatalogServices {
     }
 
     func update(_ key: String, done: @escaping Reply) {
+        if ["machud", "com.jrisberg.machud"].contains(key.lowercased()) || catalog.entry(matching: key)?.isUmbrella == true {
+            guard let check = tab.checkForAppUpdate else {
+                done(["ok": false, "error": "Open the installed MacHUD app to check for updates"]); return
+            }
+            done(check() ? ["ok": true, "result": "checking for update"]
+                         : ["ok": false, "error": "An update check is already in progress"])
+            return
+        }
         guard let status = status(key) else { done(notFound(key)); return }
         guard status.installed != nil else { done(["ok": false, "error": "\(status.entry.name) is not installed"]); return }
         guard status.state == .updateAvailable else {

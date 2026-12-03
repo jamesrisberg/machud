@@ -12,6 +12,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var openEditor: (() -> Void)?
     /// The settings window.
     var openSettings: (() -> Void)?
+    var updateItem: (() -> NSMenuItem)?
     /// MacHUD's own HUD: the menu bar manager and its own panels. Each closure is invoked
     /// every time the menu opens.
     var hudSections: [() -> [NSMenuItem]] = []
@@ -70,6 +71,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+        if let item = updateItem?() { menu.addItem(item) }
         menu.addItem(.separator())
 
         if let err = store.loadError {

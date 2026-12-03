@@ -97,7 +97,7 @@ final class AppCatalogTests: XCTestCase {
         XCTAssertEqual(services.catalog.installable.map(\.id), ["dev.test.zeta"])
         XCTAssertFalse(services.catalog.isStale)
         XCTAssertEqual(services.catalog.resolve("icons/zeta.png")?.path, dir.appendingPathComponent("icons/zeta.png").path)
-        // MacHUD's own newer version is offered as a download, not installed.
+        // The umbrella entry has its own update flow and a release page for older clients.
         XCTAssertEqual(services.selfUpdate?.available, "2.0.0")
         XCTAssertEqual(services.selfUpdate?.page?.absoluteString, "https://github.com/jamesrisberg/machud/releases/latest")
         // As hud-release.sh writes it: a bare repo name and the GitHub homepage.
@@ -108,6 +108,12 @@ final class AppCatalogTests: XCTestCase {
                        "https://github.com/jamesrisberg/sift/releases/latest")
         let install = call { services.install("MacHUD", launch: false, done: $0) }
         XCTAssertEqual(install["ok"] as? Bool, false)
+
+        let isolated = call { services.update("machud", done: $0) }
+        XCTAssertEqual(isolated["ok"] as? Bool, false)
+        services.tab.checkForAppUpdate = { true }
+        let update = call { services.update("com.jrisberg.machud", done: $0) }
+        XCTAssertEqual(update["result"] as? String, "checking for update")
 
         // The cache is read at startup, so the catalog is there before any fetch.
         let reloaded = AppCatalog(cacheURL: services.catalog.cacheURL) { CatalogConfig(url: "file:///nonexistent/catalog.json") }

@@ -50,7 +50,7 @@ development Mac; an item marked n/a does not apply to this project.
 | Migration procedure | n/a |
 | Schema dump/derived documentation command | n/a |
 | Git hooks and files they modify | `scripts/install-hooks.sh` (per repo, via HUDKit) |
-| Signing | `./build.sh` signs with the Apple Development identity unless `HUD_SIGN_IDENTITY` names another. The live MacHUD is updated from its notarized release (Developer ID), and its Accessibility and Microphone grants belong to `/Applications/MacHUD.app`; a dev build is for isolated test instances, never run beside it. A catalog app is updated through `machud apps install`, a private app with its `./install.sh`. Releases use Developer ID through `../hudkit/scripts/hud-release.sh` |
+| Signing | `./build.sh` signs with the Apple Development identity unless `HUD_SIGN_IDENTITY` names another. The live MacHUD is updated from its notarized release (Developer ID), and its Accessibility and Microphone grants belong to `/Applications/MacHUD.app`; a dev build is for isolated test instances, never run beside it. A catalog app is updated through `machud apps install`, a private app with its `./install.sh`. MacHUD releases use Developer ID and Sparkle through `scripts/prepare-release.py` |
 | Available agents and maximum active | Claude Code Agent tool; up to 6 implementers plus reviewers |
 | Model selection | Opus for interactive, cross-cutting or stateful lanes; Sonnet for contained ports and mechanical lanes |
 | Practical lane concurrency | 4 to 6 lanes, one repo area each |
@@ -94,3 +94,16 @@ Review upstream changes against the fork's `integration/machud` branch. After re
 release, update `REVIEWED` in the script and run `install` to refresh the scheduled copy.
 The reviewed version can be newer than the bundled engine when a release only changes the
 standalone app. Engine changes reach users through a tested MacHUD build.
+
+
+## Publishing MacHUD
+
+Set `VERSION` and the matching dated changelog section, and commit the release. The exact sibling
+revisions are in `scripts/release-dependencies.json`. Run `swift test` and
+`scripts/prepare-release.py` from that clean checkout. The script uses the family notarization
+credentials and the MacHUD Sparkle signing key in the login Keychain under `com.jrisberg.machud`.
+
+Publish the zip from `build/release/<version>/` on the GitHub release tagged `v<version>` at
+that commit. After verifying the uploaded zip, copy the prepared `appcast.xml` to `site/`.
+Use HUDKit's `hud-catalog.sh set` with `HUD_CATALOG_FILE` pointing to `site/catalog.json` to
+record the same URL, SHA-256 and byte count. Publish the catalog and feed together on Pages.

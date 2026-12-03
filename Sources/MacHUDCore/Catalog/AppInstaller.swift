@@ -143,7 +143,7 @@ final class AppInstaller {
         }
         guard !isBusy(id) else { completion(.failure(InstallError("\(entry.name) is already being installed"))); return }
         guard !entry.isUmbrella else {
-            fail("MacHUD does not update itself; download \(entry.version) from its release page"); return
+            fail("Use Check for Updates… in the MacHUD menu"); return
         }
         guard let download else { fail("\(entry.name) has no download in the catalog"); return }
         guard let sha = entry.sha256?.lowercased(), sha.count == 64 else { fail("\(entry.name) has no sha256 in the catalog"); return }

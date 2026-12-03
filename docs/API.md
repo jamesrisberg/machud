@@ -607,8 +607,8 @@ copy there (or the installed copy being updated) is quit over its socket (waitin
 and moved to the Trash before the new one takes its place. Then `apps rescan`, and the app is
 launched when asked (or when it was running before an update). Each failure answers
 `ok: false` with the reason, e.g. `Gatekeeper rejected Scratch.app (not notarized?): rejected;
-origin=Apple Development: …` or `sha256 mismatch: …`, and installs nothing. MacHUD never
-installs its own entry: a newer MacHUD shows a note with a Download button (its release page).
+origin=Apple Development: …` or `sha256 mismatch: …`, and installs nothing. Use `machud apps update machud` or **Check for Updates…** in the menu to open
+Sparkle. The Apps tab also offers **Update MacHUD…** when the catalog lists a newer version.
 
 The settings window's **Apps** tab (`settings-window show tab=apps`; the menu's **Get Apps…**)
 lists the catalog with icon, summary, kind, installed vs available version and

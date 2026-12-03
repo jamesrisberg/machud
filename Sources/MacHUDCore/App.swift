@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var externals: ExternalPanels!
     private var machud: MacHUDServices!
     private var catalog: CatalogServices!
+    private var updater: MacHUDUpdater?
     private var displays: DisplayWatcher!
     private var displayReapply: DisplayLoadoutReapply?
     private var menuBar: MenuBarManager!
@@ -42,6 +43,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         library.onEdit = { [weak engine] edit, result in engine?.loadoutEdited(edit, result) }
         monitor = DragMonitor(store: store)
         statusMenu = StatusMenu(store: store)
+        if !Env.isIsolated, Bundle.main.bundleURL.pathExtension == "app" {
+            let updater = MacHUDUpdater()
+            self.updater = updater
+            statusMenu.updateItem = { updater.menuItem() }
+        }
         editor = LayoutEditorController(store: store)
         control = ControlServer()
         // MacHUD contract (hello, panel, state, subscribe, settings, action, quit) first, so
@@ -389,6 +395,7 @@ extension AppDelegate {
     fileprivate func installCatalog() {
         let appCatalog = AppCatalog { [weak store] in store?.config.catalog ?? CatalogConfig() }
         catalog = CatalogServices(externals: externals, catalog: appCatalog)
+        catalog.tab.checkForAppUpdate = updater.map { updater in { updater.check() } }
         catalog.showTab = { [weak machud] in machud?.settingsWindow.show(select: AppsTabModel.tabID) }
         machud.settingsWindow.model.apps = catalog.tab
         machud.settingsWindow.onShow = { [weak catalog] in
@@ -430,7 +437,9 @@ extension AppDelegate {
         let service = DiagnoseLive.service(externals: externals, toolDock: toolDock, widgets: widgets, voice: voice)
         service.registerControl(control)
         diagnostics = DiagnoseMenu(service: service)
-        statusMenu.advancedSection = { [weak diagnostics] in diagnostics.map { [$0.menuItem()] } ?? [] }
+        statusMenu.advancedSection = { [weak diagnostics, weak updater] in
+            [updater?.automaticChecksItem(), diagnostics?.menuItem()].compactMap { $0 }
+        }
     }
 
     /// First-run onboarding: the full-screen overlay at launch until it is finished or skipped,
