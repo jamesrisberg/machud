@@ -57,6 +57,12 @@ def main():
     build = output("git", "rev-list", "--count", "HEAD")
     if (info["CFBundleShortVersionString"], info["CFBundleVersion"]) != (version, build):
         raise SystemExit("Packaged version or build differs from the release commit.")
+    # A valid code signature alone cannot detect a missing runtime dependency.
+    for executable in ("MacOS/MacHUD", "Helpers/MacHUDVoice", "Helpers/machud-mcp",
+                       "Frameworks/Sparkle.framework/Sparkle"):
+        if not os.access(app / "Contents" / executable, os.X_OK):
+            raise SystemExit(f"Release bundle is missing {executable}")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     tools = ROOT / ".build/artifacts/sparkle/Sparkle/bin"
     if output(tools / "generate_keys", "--account", ACCOUNT, "-p") != info["SUPublicEDKey"]:
         raise SystemExit("Sparkle signing key differs from the packaged public key.")
