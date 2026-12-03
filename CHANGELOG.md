@@ -6,8 +6,11 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
 
 ### Added
+- Choose **Check for Updates…** in the MacHUD menu to get new releases through Sparkle.
+  If you use 0.5.2 or earlier, download this release from the MacHUD site once.
 - Get a macOS notification when a new stable SpeakFree release is available to review for
   MacHUD's dictation engine. Enable the daily check with `scripts/speakfree-updates.py install`.
 - Choose **Top center, floating** or **Inside the notch** under Settings → MacHUD → Layout →
