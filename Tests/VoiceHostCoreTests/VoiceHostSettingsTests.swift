@@ -194,6 +194,11 @@ final class VoiceHostSettingsTests: XCTestCase {
         XCTAssertEqual(object, ["name": "listening", "mode": "agent"])
         let failed = try JSONSerialization.jsonObject(with: JSONEncoder().encode(VoicePhase.failed("No mic"))) as? [String: String]
         XCTAssertEqual(failed, ["name": "failed", "message": "No mic"])
+        let notice = VoicePhase.notice("Transcript copied to clipboard")
+        let noticeData = try JSONEncoder().encode(notice)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: noticeData) as? [String: String],
+                       ["name": "notice", "message": "Transcript copied to clipboard"])
+        XCTAssertEqual(try JSONDecoder().decode(VoicePhase.self, from: noticeData), notice)
     }
 
     func testStateRoundTrips() throws {

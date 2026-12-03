@@ -43,6 +43,24 @@ final class OrbAnimatorTests: XCTestCase {
 
     // MARK: Armed
 
+    func testTuckAnimationReversesAndHonorsReduceMotion() {
+        var rest = scene(.orb, .idle)
+        rest.tucked = true
+        var animator = OrbAnimator()
+        animator.advance(dt: 0.05, scene: rest, level: 0, reduceMotion: false)
+        let halfway = animator.tuckProgress
+        XCTAssertGreaterThan(halfway, 0)
+        XCTAssertLessThan(halfway, 1)
+        animator.advance(dt: 0.05, scene: scene(.orb, .pulse), level: 0, reduceMotion: false)
+        XCTAssertLessThan(animator.tuckProgress, halfway)
+        animator.advance(dt: 0.01, scene: rest, level: 0, reduceMotion: true)
+        XCTAssertEqual(animator.tuckProgress, 1)
+        XCTAssertTrue(animator.isSettled(for: rest))
+        animator.advance(dt: 0.01, scene: scene(.waveform, .bars), level: 0, reduceMotion: true)
+        XCTAssertEqual(animator.tuckProgress, 0)
+        XCTAssertEqual(animator.stretch, 1)
+    }
+
     func testArmedEasesInAndOutWithoutStretching() {
         var animator = OrbAnimator()
         for _ in 0..<30 { animator.advance(dt: 1.0 / 60, scene: scene(.orb, .armed), level: 0.5, reduceMotion: false) }

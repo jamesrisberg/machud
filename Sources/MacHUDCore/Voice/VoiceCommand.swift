@@ -15,7 +15,7 @@ enum VoiceCommand: Equatable {
     static let actions = ["click", "ask", "dictate", "stop", "cancel", "approve", "deny", "dismiss", "mute", "unmute",
                           "open-session", "say"]
     static let subVerbs = ["state", "status", "hello", "action", "settings", "brain", "models", "history", "secret",
-                           "conversation", "send", "card", "takes"]
+                           "conversation", "send", "transcribe", "card", "takes"]
     /// The states `card` takes.
     static let cardStates = ["peek", "pin", "expand", "close"]
 
@@ -54,6 +54,11 @@ enum VoiceCommand: Equatable {
                 throw Invalid("voice send needs text= (a message typed to the agent)")
             }
             return .forward("send", ["text": text])
+        case "transcribe":
+            guard let path = args["path"], path.hasPrefix("/") else {
+                throw Invalid("voice transcribe needs path= with an absolute audio file path")
+            }
+            return .forward("transcribe", ["path": path])
         case "card":
             let inline = args["action"].flatMap { $0 == "1" ? nil : $0 }
             guard let state = inline ?? cardStates.first(where: { args[$0] != nil }), cardStates.contains(state) else {
@@ -67,8 +72,7 @@ enum VoiceCommand: Equatable {
             }
             return .forward("takes", ["limit": limit])
         default:
-            throw Invalid("voice needs one of state, status, action, settings, brain, models, history, secret, "
-                + "conversation, send, card or takes, not \(sub)")
+            throw Invalid("voice needs one of \(subVerbs.joined(separator: ", ")), not \(sub)")
         }
     }
 

@@ -115,7 +115,8 @@ enum OrbSnapshot {
 
             if scene.card != nil || scene.errorMessage != nil {
                 let card = OrbCardView(frame: .zero)
-                card.update(card: scene.card, errorMessage: scene.errorMessage, sessionLink: scene.sessionLink)
+                card.update(card: scene.card, errorMessage: scene.errorMessage, sessionLink: scene.sessionLink,
+                            messageIsError: scene.tint == .failed)
                 let cardFrame = OrbLayout.cardFrame(size: card.fittingCardSize, geometry: geometry)
                 card.frame = card.layoutGrow(progress: cardProgress ?? 1, card: cardFrame,
                                              orb: OrbLayout.orbFrame(geometry: geometry, bob: animator.bobOffset))

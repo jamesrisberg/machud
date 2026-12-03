@@ -322,9 +322,8 @@ enum DiagnoseSnapshot {
         guard state?["ok"] as? Bool == true else {
             return ["The voice host did not answer `voice state`: \(state?["error"] as? String ?? "no reply")"]
         }
-        // The orb is the voice host's one window that is always on screen. Hidden for a full-screen
-        // app is already explained above.
-        guard !hidden, let host = processes.first(where: { $0.role == .voiceHost }) else { return [] }
+        let tucked = (state?["orb"] as? [String: Any])?["intended"] as? String == "tuckedInsideNotch"
+        guard !hidden, !tucked, let host = processes.first(where: { $0.role == .voiceHost }) else { return [] }
         let windows = rows.filter { $0.process.pid == host.pid }
         guard !windows.isEmpty, !windows.contains(where: { $0.window.isOnScreen && $0.window.alpha > 0.05 }) else { return [] }
         return ["No \(host.name) window is on screen (the voice host has \(windows.count) window\(windows.count == 1 ? "" : "s"), none showing)"]

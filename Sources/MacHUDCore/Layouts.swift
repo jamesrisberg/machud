@@ -394,6 +394,10 @@ struct Experimental: Codable, Equatable {
     var multiDesktopLoadouts: Bool?
 }
 
+enum AgentOrbPosition: String, Codable {
+    case floating, notch
+}
+
 struct Config: Codable, Equatable {
     /// Points of empty space to leave between regions and screen edges.
     var gap: Double?
@@ -420,6 +424,10 @@ struct Config: Codable, Equatable {
     /// Name of a loadout applied about two seconds after launch, once the sibling apps it
     /// names are reachable (typically one saved with "Save Dock and Panels as HUD Loadout…").
     var startupLoadout: String? = nil
+    /// Ask before reapplying the active loadout after a monitor connects or disconnects.
+    /// Absent or false leaves windows where they are, with no prompt.
+    var askToReapplyOnDisplayChange: Bool? = nil
+    var agentOrbPosition: AgentOrbPosition = .floating
     /// The app catalog (Settings → Apps): its URL and the install directory.
     var catalog: CatalogConfig? = nil
     /// Desktop widgets: every placed widget, on the layout grid (`grid`).
@@ -456,6 +464,8 @@ struct Config: Codable, Equatable {
         toolDock = try c.decodeIfPresent(ToolDockConfig.self, forKey: .toolDock)
         spaces = try c.decodeIfPresent(SpacesConfig.self, forKey: .spaces)
         startupLoadout = try c.decodeIfPresent(String.self, forKey: .startupLoadout)
+        askToReapplyOnDisplayChange = try c.decodeIfPresent(Bool.self, forKey: .askToReapplyOnDisplayChange)
+        agentOrbPosition = (try? c.decode(AgentOrbPosition.self, forKey: .agentOrbPosition)) ?? .floating
         catalog = try c.decodeIfPresent(CatalogConfig.self, forKey: .catalog)
         widgets = try c.decodeIfPresent(WidgetsConfig.self, forKey: .widgets)
     }

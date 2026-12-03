@@ -33,6 +33,8 @@ enum OrbMotion: Equatable {
 /// few display rules (failure display time, card linger, hover peek).
 struct OrbScene: Equatable {
     var hidden: Bool
+    /// The idle orb has a place inside the camera housing.
+    var tucked = false
     var form: OrbForm
     var tint: OrbTint
     var motion: OrbMotion
@@ -40,7 +42,7 @@ struct OrbScene: Equatable {
     var accessibilityStatus: String
     /// The card to show, nil when it is folded away.
     var card: VoiceCard?
-    /// A failure message shown under the orb.
+    /// A failure or informational message shown under the orb.
     var errorMessage: String?
     /// The card's "Open in …" button title, when the brain's session can be shown elsewhere.
     var sessionLink: String?
@@ -66,7 +68,7 @@ struct OrbScene: Equatable {
 }
 
 /// Maps `VoiceHostState` to an `OrbScene`. The controller owns every piece of voice state; the
-/// tracker only keeps the display timing the state cannot carry: when a failure appeared (it
+/// tracker only keeps the display timing the state cannot carry: when a message appeared (it
 /// shows for `failureDisplay`), when an agent turn ended (the card lingers for `cardLinger`),
 /// and whether the pointer is over the orb or card (hover peeks the last card). Those timings
 /// govern the peek; a pinned or expanded card stays until the controller changes its mode.
@@ -76,7 +78,7 @@ struct OrbSceneTracker {
     static let hoverGrace: TimeInterval = 0.4
 
     private(set) var state = VoiceHostState()
-    private var failureShownAt: Date?
+    private var messageShownAt: Date?
     private var cardLingerUntil: Date?
     private var hovering = false
     private var hoverGraceUntil: Date?
@@ -84,10 +86,11 @@ struct OrbSceneTracker {
     mutating func ingest(_ new: VoiceHostState, now: Date) {
         let old = state
         state = new
-        if case .failed = new.phase {
-            if new.phase != old.phase { failureShownAt = now }
-        } else {
-            failureShownAt = nil
+        switch new.phase {
+        case .failed, .notice:
+            if new.phase != old.phase { messageShownAt = now }
+        default:
+            messageShownAt = nil
         }
         if new.card == nil || Self.isTake(new.phase) {
             cardLingerUntil = nil
@@ -104,15 +107,17 @@ struct OrbSceneTracker {
         self.hovering = hovering
     }
 
-    func scene(now: Date) -> OrbScene {
+    func scene(now: Date, tuckWhenIdle: Bool = false) -> OrbScene {
         var phase = state.phase
         var errorMessage: String?
-        if case .failed(let message) = phase {
-            if let shown = failureShownAt, now.timeIntervalSince(shown) < Self.failureDisplay {
+        switch phase {
+        case .failed(let message), .notice(let message):
+            if let shown = messageShownAt, now.timeIntervalSince(shown) < Self.failureDisplay {
                 errorMessage = message
             } else {
                 phase = .idle
             }
+        default: break
         }
         var scene = Self.map(phase, muted: state.muted, gesturePending: state.gesturePending)
         scene.errorMessage = errorMessage
@@ -124,6 +129,9 @@ struct OrbSceneTracker {
         }
         scene.cardMode = state.cardMode
         scene.card = scene.showsConversation || showsCard(phase: phase, now: now) ? state.card : nil
+        let hoverKeepsOpen = hovering || (hoverGraceUntil.map { now < $0 } ?? false)
+        scene.tucked = tuckWhenIdle && phase == .idle && !state.gesturePending && !hoverKeepsOpen
+            && scene.card == nil && !scene.showsConversation
         if scene.card != nil, state.sessionKey != nil { scene.sessionLink = Self.sessionLink(provider: state.sessionProvider) }
         return scene
     }
@@ -134,11 +142,11 @@ struct OrbSceneTracker {
         return "Open in \(provider)"
     }
 
-    /// The next moment the scene changes without a new state (a failure or linger expiring,
+    /// The next moment the scene changes without a new state (a message or linger expiring,
     /// hover grace ending), so the presenter can re-render then.
     func nextDeadline(now: Date) -> Date? {
         var deadlines: [Date] = []
-        if let shown = failureShownAt { deadlines.append(shown.addingTimeInterval(Self.failureDisplay)) }
+        if let shown = messageShownAt { deadlines.append(shown.addingTimeInterval(Self.failureDisplay)) }
         if state.card != nil, let linger = cardLingerUntil { deadlines.append(linger) }
         if let grace = hoverGraceUntil { deadlines.append(grace) }
         return deadlines.filter { $0 > now }.min()
@@ -188,6 +196,7 @@ struct OrbSceneTracker {
         case .awaitingApproval: return s(.orb, .approval, .breathe, "Waiting for approval")
         case .speaking: return s(.orb, .speaking, .breathe, "Speaking")
         case .failed(let message): return s(.orb, .failed, .none, "Error: \(message)")
+        case .notice(let message): return s(.orb, .resting, .idle, message)
         }
     }
 }

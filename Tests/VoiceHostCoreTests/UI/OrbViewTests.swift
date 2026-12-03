@@ -27,6 +27,32 @@ final class OrbViewTests: XCTestCase {
         XCTAssertEqual(view.accessibilityValue() as? String, "Working")
     }
 
+    func testAudioDragHighlightsTheOrbAndDeliversTheFileOnDrop() {
+        let view = orb()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let audio = URL(fileURLWithPath: "/tmp/voice note.m4a")
+        board.writeObjects([audio as NSURL])
+        let drag = OrbAudioDrag(pasteboard: board)
+        var dropped: [URL] = []
+        view.onAudioFileDrop = { dropped.append($0) }
+        XCTAssertTrue(view.registeredDraggedTypes.contains(.fileURL))
+        XCTAssertEqual(view.draggingEntered(drag), .copy)
+        XCTAssertTrue(view.dropTargeted)
+        XCTAssertTrue(dropped.isEmpty)
+        XCTAssertTrue(view.performDragOperation(drag))
+        XCTAssertEqual(dropped, [audio])
+        XCTAssertFalse(view.dropTargeted)
+        _ = view.draggingEntered(drag)
+        view.draggingExited(drag)
+        XCTAssertFalse(view.dropTargeted)
+        board.clearContents()
+        board.writeObjects([URL(fileURLWithPath: "/tmp/document.txt") as NSURL])
+        XCTAssertEqual(view.draggingUpdated(drag), [])
+        XCTAssertFalse(view.performDragOperation(drag))
+        XCTAssertEqual(dropped, [audio])
+    }
+
     func testArmedSwellsExceptUnderReduceMotion() {
         let view = orb()
         let resting = view.shapeRect().rect
@@ -101,4 +127,27 @@ final class OrbViewTests: XCTestCase {
         XCTAssertGreaterThan(long, short)
         XCTAssertEqual(card.fittingCardSize.width, OrbLayout.cardWidth)
     }
+}
+
+@MainActor
+private final class OrbAudioDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    init(pasteboard: NSPasteboard) { draggingPasteboard = pasteboard }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    nonisolated var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    nonisolated override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

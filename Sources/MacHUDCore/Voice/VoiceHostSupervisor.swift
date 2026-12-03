@@ -74,6 +74,7 @@ final class VoiceHostSupervisor {
     }
     var onStatusChange: ((Status) -> Void)?
     let socketPath: String
+    var orbInsideNotch = false
     var now: () -> Date = Date.init
 
     private let launcher: VoiceHostLaunching
@@ -145,6 +146,7 @@ final class VoiceHostSupervisor {
         var env = environment
         env["MACHUD_VOICE_PARENT_PIPE"] = "1"
         env["MACHUD_VOICE_SOCKET"] = socketPath
+        env["MACHUD_ORB_INSIDE_NOTCH"] = orbInsideNotch ? "1" : "0"
         if isolated {
             if env["MACHUD_CONFIG"] == nil, let config = Env.configURL(in: environment) {
                 env["MACHUD_CONFIG"] = config.path

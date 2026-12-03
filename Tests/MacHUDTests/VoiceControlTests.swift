@@ -25,6 +25,7 @@ final class FakeVoiceHost {
     var actions: [[String: String]] = []
     var secrets: [String: String] = [:]
     var settingsSets = 0
+    var orbLayouts: [String] = []
     var said: [String] = []
     var modelRequests: [[String: String]] = []
     var kokoro: [String: Any] = ["installed": false, "downloading": false, "progress": 0.0, "bytes": 330_000_000]
@@ -47,6 +48,10 @@ final class FakeVoiceHost {
 
     init(path: String) {
         server = HUDSocketServer(path: path, label: "machud.test.voice")
+        server.register("orbLayout") { [unowned self] args, done in
+            if let value = args["insideNotch"] { self.orbLayouts.append(value) }
+            done(["ok": true])
+        }
         server.register("hello") { _, done in done(["ok": true, "name": "MacHUDVoice", "version": "0.1.0", "pid": 42]) }
         server.register("state") { [unowned self] _, done in done(["ok": true, "state": self.state]) }
         server.register("settings") { [unowned self] args, done in
@@ -211,6 +216,8 @@ final class VoiceControlTests: XCTestCase {
         XCTAssertEqual(try parse(["takes"]), .forward("takes", [:]))
         XCTAssertEqual(try parse(["takes", "limit=5"]), .forward("takes", ["limit": "5"]))
         XCTAssertEqual(try parse(["send", "text=list my files"]), .forward("send", ["text": "list my files"]))
+        XCTAssertEqual(try parse(["transcribe", "path=/tmp/voice note.m4a"]),
+                       .forward("transcribe", ["path": "/tmp/voice note.m4a"]))
         XCTAssertEqual(try parse(["card", "pin"]), .forward("card", ["action": "pin"]))
         XCTAssertEqual(try parse(["card", "action=expand"]), .forward("card", ["action": "expand"]))
         XCTAssertEqual(try parse(["card", "close"]), .forward("card", ["action": "close"]))
@@ -234,6 +241,8 @@ final class VoiceControlTests: XCTestCase {
         fails(["models", "action=delete", "id=kokoro"], "models only reports and downloads")
         fails(["history", "action=clear"], "history only reports status")
         fails(["send"], "send needs text")
+        fails(["transcribe"], "transcribe needs an absolute path")
+        fails(["transcribe", "path=relative.wav"], "transcribe needs an absolute path")
         fails(["card"], "card needs a state")
         fails(["card", "action=fold"], "not a card state")
         fails(["takes", "limit=0"], "takes needs at least one")
@@ -385,6 +394,16 @@ final class VoiceControlTests: XCTestCase {
     }
 
     // MARK: - Subscription, menu and the settings tabs
+
+    func testOrbPositionReachesTheChildAtLaunchAndWhenChanged() {
+        voice.setOrbPosition(.notch)
+        XCTAssertEqual(supervisor.childEnvironment()["MACHUD_ORB_INSIDE_NOTCH"], "1")
+        supervisor.start()
+        XCTAssertTrue(spin(until: { self.host.orbLayouts == ["true"] }))
+        voice.setOrbPosition(.floating)
+        voice.setOrbPosition(.notch)
+        XCTAssertTrue(spin(until: { self.host.orbLayouts == ["true", "false", "true"] }))
+    }
 
     func testSubscriptionTracksMuted() {
         supervisor.start()

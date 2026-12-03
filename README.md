@@ -36,7 +36,8 @@ apps that make up the rest of the HUD:
 - **Voice**: MacHUD runs its voice host (dictation and the agent brain) as a helper process,
   restarts it if it stops, and has Voice and Brain tabs in its settings. The agent's reply card
   under the notch orb shows the whole conversation while you hover it, and a click opens it
-  larger with a field for typing to the agent ([docs/API.md#voice](docs/API.md#voice)).
+  larger with a field for typing to the agent. Drop one audio file onto the orb to transcribe
+  it locally and copy the transcript to the clipboard ([docs/API.md#voice](docs/API.md#voice)).
 - **CLI and API**: everything is scriptable through `machud <command>` (JSON over a
   Unix socket). See [docs/API.md](docs/API.md); a Claude Code skill lives in
   `.claude/skills/machud`.
@@ -265,7 +266,7 @@ With the setting off, a loadout that spans displays or desktops is held back: it
 in the menu, the wheel, the Loadouts tab or `machud loadouts` (which counts the hidden ones as
 `heldBack`), its hotkey is not registered, and applying, previewing, editing or setting it as the startup
 loadout by name is refused with a message that names the setting. The startup loadout and the
-re-apply after a display change skip one and say so in a toast. A capture or HUD save will not
+display-change prompt skip a held-back loadout; the startup refusal is shown in a toast. A capture or HUD save will not
 reuse a hidden loadout's name. Nothing is converted or deleted: turn the setting on and they
 are back. Capturing every screen, walking desktops and `spaces action=switch` answer with an
 error that names the setting. With the setting on, `machud clear` without `screen=` minimises
@@ -435,7 +436,7 @@ One JSON object per line in, one out: `{"command": "ping", "args": {}}` →
   [docs/API.md#voice](docs/API.md#voice).
 - MacHUD's own settings over the socket: `machud settings get`, `machud settings set
   gap=12 trigger=option`, `machud settings schema`. Keys: `enabled`, `trigger`
-  (shift/option/control/command/always), `gap`, `browser`, `orbsHidden`,
+  (shift/option/control/command/always), `gap`, `browser`, `agentOrbPosition` (floating/notch), `orbsHidden`,
   `menuBar.enabled`, `menuBar.autoCollapseSeconds`, `toolDock.*`,
   `experimental.multiDesktopLoadouts` (see
   [Multi-desktop loadouts](#multi-desktop-loadouts-experimental)).
@@ -493,7 +494,7 @@ MACHUD_SOCKET=/tmp/machud-try.sock scripts/machud quit
 | `MACHUD_DOCKS_FILE` | Where the tool dock publishes its frames |
 | `MACHUD_APP` | The binary the `machud` CLI runs |
 | `MACHUD_FIRST_RUN` | `1`: an isolated copy shows the onboarding at launch too |
-| `MACHUD_APPLY_STARTUP` | `1`: an isolated copy applies `startupLoadout` at launch, re-applies the active loadout when displays change, and launches the `apps.autoLaunch` siblings (with their placement), as the real one does |
+| `MACHUD_APPLY_STARTUP` | `1`: an isolated copy applies `startupLoadout` at launch, allows the opted-in display-change confirmation, and launches the `apps.autoLaunch` siblings (with their placement), as the real one does |
 | `MACHUD_INSTALL_SKIP_GATEKEEPER` | `1`: installs skip the `spctl` check so a dev-signed zip installs. Test-only |
 | `MACHUD_VOICE_SOCKET` | The voice host's socket. An isolated copy without it uses `<MACHUD_SOCKET>-voice.sock` (else `machud-voice.sock` beside `MACHUD_CONFIG`) |
 | `MACHUD_VOICE_NO_MIC` | `1`: the voice host simulates capture and never opens the microphone |

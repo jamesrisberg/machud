@@ -19,6 +19,7 @@ final class OrbCardView: NSView {
 
     private(set) var card: VoiceCard?
     private(set) var errorMessage: String?
+    private(set) var messageIsError = true
     private(set) var sessionLink: String?
     /// The background shape and its corner radius in this view; nil fills the bounds.
     private(set) var shapeRect: CGRect?
@@ -130,14 +131,16 @@ final class OrbCardView: NSView {
 
     /// Shows `card` (nil hides the card part), `errorMessage` (nil hides the message) and the
     /// "Open in …" button titled `sessionLink` (nil hides it).
-    func update(card: VoiceCard?, errorMessage: String?, sessionLink: String? = nil) {
+    func update(card: VoiceCard?, errorMessage: String?, sessionLink: String? = nil, messageIsError: Bool = true) {
         self.card = card
         self.errorMessage = errorMessage
+        self.messageIsError = messageIsError
         self.sessionLink = card == nil ? nil : sessionLink
         sessionRow.isHidden = self.sessionLink == nil
         openSessionButton.title = self.sessionLink ?? ""
         openSessionButton.setAccessibilityLabel(self.sessionLink ?? "")
         errorLabel.stringValue = errorMessage ?? ""
+        errorLabel.textColor = messageIsError ? NSColor(srgbRed: 1, green: 0.5, blue: 0.47, alpha: 1) : .labelColor
         errorLabel.isHidden = errorMessage == nil
         promptRow.isHidden = card == nil
         promptLabel.stringValue = card?.prompt ?? ""

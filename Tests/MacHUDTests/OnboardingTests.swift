@@ -283,6 +283,9 @@ final class OnboardingTests: XCTestCase {
         let idle = VoiceLiveState(state: ["phase": ["name": "idle"]])
         XCTAssertTrue(idle.headline(keyMode: "hold").contains("Hold fn"))
         XCTAssertTrue(idle.headline(keyMode: "toggle").contains("Tap fn"))
+        let notice = VoiceLiveState(state: ["phase": ["name": "notice", "message": "Transcript copied to clipboard"]])
+        XCTAssertEqual(notice.headline(keyMode: "hold"), "Transcript copied to clipboard")
+        XCTAssertFalse(notice.isActive)
         let failed = VoiceLiveState(state: ["phase": ["name": "failed", "message": "no mic"]])
         XCTAssertEqual(failed.headline(keyMode: "hold"), "That did not work: no mic")
     }

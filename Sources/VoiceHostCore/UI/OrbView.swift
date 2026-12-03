@@ -2,7 +2,7 @@ import AppKit
 import HUDKit
 
 /// Draws the orb, the waveform body and everything between, from a scene, the animator's
-/// values and the level history. Takes the orb's mouse input: click, right-click menu, hover.
+/// values and the level history. Takes clicks, the right-click menu, hover and audio file drops.
 /// It is also the orb's accessibility element (a button whose value is the status).
 final class OrbView: NSView {
     var scene = OrbScene(hidden: false, form: .orb, tint: .resting, motion: .none, accessibilityStatus: "Ready") {
@@ -15,6 +15,8 @@ final class OrbView: NSView {
 
     var onClick: (() -> Void)?
     var onHover: ((Bool) -> Void)?
+    var onAudioFileDrop: ((URL) -> Void)?
+    var dropTargeted = false { didSet { needsDisplay = true } }
     /// Builds the right-click menu.
     var makeMenu: (() -> NSMenu)?
 
@@ -22,10 +24,11 @@ final class OrbView: NSView {
         self.geometry = geometry
         super.init(frame: frame)
         wantsLayer = true
+        registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("Voice assistant")
-        setAccessibilityHelp("Click to talk to the agent. Right-click for Mute and Dismiss.")
+        setAccessibilityHelp("Click to talk to the agent. Drop an audio file to transcribe it to the clipboard. Right-click for Mute and Dismiss.")
         updateAccessibility()
     }
 
@@ -130,6 +133,12 @@ final class OrbView: NSView {
             ctx.setLineWidth(0.75)
             ctx.strokePath()
         }
+        if dropTargeted {
+            ctx.addPath(path)
+            ctx.setStrokeColor(NSColor.systemMint.cgColor)
+            ctx.setLineWidth(2)
+            ctx.strokePath()
+        }
 
         if animator.armed > 0.01, !reduceMotion, t < 1 {
             drawArmedRing(ctx, rect: rect, color: palette.glow, fade: animator.armed * (1 - t) * (1 - t))
@@ -229,6 +238,32 @@ final class OrbView: NSView {
     }
 
     // MARK: Input
+
+    /// Accept exactly one local audio URL; mixed or multiple-file drops have no partial result.
+    static func audioFile(on pasteboard: NSPasteboard) -> URL? {
+        guard let urls = pasteboard.readObjects(forClasses: [NSURL.self],
+                                               options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              urls.count == 1, let url = urls.first, AudioFileType.accepts(url) else { return nil }
+        return url
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        dropTargeted = onAudioFileDrop != nil && sender.draggingSourceOperationMask.contains(.copy)
+            && Self.audioFile(on: sender.draggingPasteboard) != nil
+        return dropTargeted ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTargeted = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropTargeted = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { dropTargeted = false }
+        guard let url = Self.audioFile(on: sender.draggingPasteboard), let onAudioFileDrop else { return false }
+        onAudioFileDrop(url)
+        return true
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)

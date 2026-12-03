@@ -77,5 +77,20 @@ Nothing talks to a remote backend. What is shared across worktrees on this Mac:
 - The microphone, the fn/Globe key event tap and the privacy database (TCC). Only one
   process may hold the fn tap. Grants need the user at the Mac; the orchestrator
   schedules any lane that needs them.
-- The installed SpeakFree app is the user's daily dictation tool: do not run its
-  `scripts/dev.sh` (it removes the installed app) or quit it without asking.
+- MacHUD embeds SpeakFreeLib from the fork. Preserve the shared recordings and config in
+  `~/.config/speakfree` and the downloaded speech models when removing a standalone app.
+  If the standalone app is in use, quit it only with the user's permission and avoid its
+  `scripts/dev.sh`, which removes the installed copy.
+
+## SpeakFree release checks
+
+`scripts/speakfree-updates.py` reads SpeakFree's stable macOS update feed and prints the latest
+version, its release notes link, and whether it needs review. Run it with `install` to enable a
+per-user check at login and daily at 10:00 local time. A newer release triggers one macOS
+notification per version. Check results and errors are in `checks.log` and `errors.log` under
+`~/Library/Application Support/MacHUD/SpeakFreeUpdates/`. Use `uninstall` to stop the schedule.
+
+Review upstream changes against the fork's `integration/machud` branch. After reviewing a
+release, update `REVIEWED` in the script and run `install` to refresh the scheduled copy.
+The reviewed version can be newer than the bundled engine when a release only changes the
+standalone app. Engine changes reach users through a tested MacHUD build.

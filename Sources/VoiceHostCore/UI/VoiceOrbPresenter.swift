@@ -2,7 +2,7 @@ import AppKit
 import HUDKit
 
 /// The notch orb: a small plain orb centered just under the notch (hanging from the menu bar
-/// on a screen without one), always visible, that breathes and floats gently while it rests,
+/// on a screen without one), that floats gently or tucks into the housing while it rests,
 /// stretches into SpeakFree's waveform body while dictating, pulses while the agent listens,
 /// and grows its reply card out of itself (and folds it back in).
 ///
@@ -35,6 +35,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     private var animator = OrbAnimator()
     private var history = LevelHistory()
     private var geometry: HUDNotchGeometry
+    private let mouseLocation: () -> CGPoint
     private var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     let orbWindow: HUDPanelWindow
@@ -72,21 +73,28 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     private var displayTimer: Timer?
     private var lastTick = Date()
     private var deadlineTimer: Timer?
+    private var notchHoverTimer: Timer?
+    private var insideNotch: Bool
+    private var notchHovered = false
     private var orbHovered = false
     private var cardHovered = false
     private var observers: [NSObjectProtocol] = []
     private var settled: HUDEnvironmentMonitor.Observation?
 
     public convenience init(actions: VoiceHostActing) {
-        self.init(actions: actions, log: OrbLog.notice)
+        self.init(actions: actions, log: OrbLog.notice,
+                  insideNotch: ProcessInfo.processInfo.environment["MACHUD_ORB_INSIDE_NOTCH"] == "1")
     }
 
-    init(actions: VoiceHostActing, log: @escaping (String) -> Void) {
+    init(actions: VoiceHostActing, log: @escaping (String) -> Void, insideNotch: Bool = false,
+         geometry initialGeometry: HUDNotchGeometry? = nil, mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.insideNotch = insideNotch
+        self.mouseLocation = mouseLocation
         self.actions = actions
         self.log = log
         let screen = Self.orbScreen()
         self.screen = screen
-        geometry = screen.map(HUDNotchGeometry.init(screen:))
+        geometry = initialGeometry ?? screen.map(HUDNotchGeometry.init(screen:))
             ?? HUDNotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
                                 visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
         scene = tracker.scene(now: Date())
@@ -130,6 +138,14 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
         apply(now: now)
     }
 
+    public var intendsToTuckOrb: Bool { scene.tucked }
+
+    public func setOrbInsideNotch(_ inside: Bool) {
+        guard insideNotch != inside else { return }
+        insideNotch = inside
+        apply(now: Date())
+    }
+
     public func renderConversation(_ rows: [ConversationRow]) {
         self.rows = rows
         refreshConversation(force: true)
@@ -142,14 +158,18 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     // MARK: Scene
 
     private func apply(now: Date) {
-        scene = tracker.scene(now: now)
+        updateNotchTracking()
+        syncHover(now: now)
+        if presence.intent == nil || reduceMotion || !geometry.hasNotch {
+            animator.tuckProgress = scene.tucked ? 1 : 0
+        }
         orbView.scene = scene
         orbView.history = history
         orbView.reduceMotion = reduceMotion
         presence.apply(hidden: scene.hidden)
+        layoutOrb()
         applyConversation(now: now)
         applyCard()
-        layoutOrb()
         startDisplayTimerIfNeeded()
         scheduleDeadline(now: now)
     }
@@ -169,8 +189,9 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
         }
         let wantsCard = visible && !scene.showsConversation && (scene.card != nil || scene.errorMessage != nil)
         if wantsCard, cardView.card != scene.card || cardView.errorMessage != scene.errorMessage
-            || cardView.sessionLink != scene.sessionLink {
-            cardView.update(card: scene.card, errorMessage: scene.errorMessage, sessionLink: scene.sessionLink)
+            || cardView.sessionLink != scene.sessionLink || cardView.messageIsError != (scene.tint == .failed) {
+            cardView.update(card: scene.card, errorMessage: scene.errorMessage, sessionLink: scene.sessionLink,
+                            messageIsError: scene.tint == .failed)
         }
         // A message alone is informational; clicks go through to the window underneath.
         cardWindow.ignoresMouseEvents = scene.card == nil
@@ -205,7 +226,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
             return
         }
         let card = OrbLayout.cardFrame(size: cardView.fittingCardSize, geometry: geometry)
-        let orb = OrbLayout.orbFrame(geometry: geometry, bob: animator.bobOffset)
+        let orb = OrbLayout.orbFrame(geometry: geometry, bob: animator.bobOffset, tuckProgress: animator.tuckProgress)
         let frame = cardView.layoutGrow(progress: reduceMotion ? 1 : cardGrow.progress, card: card, orb: orb)
         if cardWindow.frame != frame { cardWindow.setFrame(frame, display: true) }
     }
@@ -219,7 +240,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
         let old = shownConversation
         shownConversation = wanted
         if old == .expanded, wanted != .expanded { endExpanded(keepWindow: wanted != nil) }
-        let mouse = NSEvent.mouseLocation
+        let mouse = mouseLocation()
         guard let wanted else {
             fade(conversationWindow, to: 0) { [weak self] in
                 guard let self, self.shownConversation == nil else { return }
@@ -345,8 +366,9 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     /// Tells the tracker whether the pointer keeps the peek open, and the controller whether it
     /// is over the card (which pins it).
     private func syncHover(now: Date) {
-        tracker.setHovering(orbHovered || (cardHovered && cardShown), now: now)
-        scene = tracker.scene(now: now)
+        let hovering = insideNotch && geometry.hasNotch ? notchHovered : orbHovered
+        tracker.setHovering(hovering || (cardHovered && cardShown), now: now)
+        scene = tracker.scene(now: now, tuckWhenIdle: insideNotch && geometry.hasNotch)
         let overCard = (cardHovered && cardShown) || (conversationHovered && shownConversation != nil)
         guard overCard != reportedCardHover else { return }
         reportedCardHover = overCard
@@ -355,7 +377,9 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
 
     private func layoutOrb() {
         orbView.animator = animator
-        let frame = OrbLayout.windowFrame(stretch: animator.stretch, geometry: geometry)
+        orbView.isHidden = animator.tuckProgress == 1
+        orbWindow.ignoresMouseEvents = scene.hidden || orbView.isHidden
+        let frame = OrbLayout.windowFrame(stretch: animator.stretch, geometry: geometry, tuckProgress: animator.tuckProgress)
         if orbWindow.frame != frame { anchorOrb(frame) }
     }
 
@@ -385,7 +409,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     /// are slow enough for 24, which keeps an always-visible orb cheap.
     private var frameInterval: TimeInterval {
         let restingOnly = scene.motion == .idle && cardGrow.isSettled
-            && animator.stretch == OrbAnimator.target(for: scene)
+            && animator.stretch == OrbAnimator.target(for: scene) && animator.tuckProgress == 0
         return restingOnly ? 1.0 / 24 : 1.0 / 60
     }
 
@@ -396,8 +420,11 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
         }
         guard displayTimer == nil, visible || cardShown, !isSettled else { return }
         lastTick = Date()
-        let timer = Timer(timeInterval: frameInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        let timer = Timer(timeInterval: frameInterval, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                self.tick()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         displayTimer = timer
@@ -434,8 +461,38 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
 
     // MARK: Input
 
+    /// The hardware cutout has no view to receive a tracking-area event. Sample the pointer
+    /// only while this display uses notch placement, including during menu tracking and drags.
+    private func updateNotchTracking() {
+        guard insideNotch, geometry.hasNotch, !tracker.state.hiddenForFullScreen else {
+            notchHoverTimer?.invalidate()
+            notchHoverTimer = nil
+            notchHovered = false
+            return
+        }
+        notchHovered = pointerOverNotchOrOrb
+        guard notchHoverTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                if self.pointerOverNotchOrOrb != self.notchHovered {
+                    self.apply(now: Date())
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        notchHoverTimer = timer
+    }
+
+    private var pointerOverNotchOrOrb: Bool {
+        let pointer = mouseLocation()
+        return OrbLayout.pointerAtNotch(pointer, geometry: geometry)
+            || (orbWindow.isVisible && !orbView.isHidden && orbWindow.frame.contains(pointer))
+    }
+
     private func wireInput() {
         orbView.onClick = { [weak self] in self?.actions?.perform(.orbClicked) }
+        orbView.onAudioFileDrop = { [weak self] url in self?.actions?.perform(.transcribeAudio(url)) }
         orbView.onHover = { [weak self] hovering in
             self?.orbHovered = hovering
             self?.hoverChanged()
@@ -474,9 +531,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     }
 
     private func hoverChanged() {
-        let now = Date()
-        syncHover(now: now)
-        apply(now: now)
+        apply(now: Date())
     }
 
     private func makeMenu() -> NSMenu {
@@ -530,7 +585,7 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
     private func environmentSettled(_ change: HUDEnvironmentMonitor.Change) {
         let reason = "settled after \(change)"
         if OrbPresence.refreshesScreen(after: change) { screensChanged(reason: reason) }
-        presence.reconcile(after: reason)
+        if presence.reconcile(after: reason) { layoutOrb() }
     }
 
     /// Moves the orb to its screen's current geometry and re-anchors it there.
@@ -540,7 +595,6 @@ public final class VoiceOrbPresenter: VoiceHostPresenting {
         geometry = HUDNotchGeometry(screen: screen)
         orbView.geometry = geometry
         presence.anchor(screenID: HUDScreenSnapshot.id(for: screen), geometry: geometry, reason: reason)
-        anchorOrb(OrbLayout.windowFrame(stretch: animator.stretch, geometry: geometry))
         apply(now: Date())
     }
 

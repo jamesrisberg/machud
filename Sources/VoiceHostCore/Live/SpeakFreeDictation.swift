@@ -28,6 +28,7 @@ final class SpeakFreeDictation: DictationDriving {
     private let history: HistoryBox
     /// Takes started and not yet finished, failed or cancelled.
     private var inFlight: Set<UUID> = []
+    private var fileTask: Task<Result<String, Error>, Never>?
 
     init(directory: URL, historyLocator: DictationHistoryLocator) {
         Config.configDirOverride = directory
@@ -155,6 +156,26 @@ final class SpeakFreeDictation: DictationDriving {
         guard inFlight.isEmpty, !session.isCapturing else { return }
         Self.removeLeftovers(in: directory)
     }
+}
+
+extension SpeakFreeDictation: AudioFileTranscribing {
+    func transcribeFile(at url: URL, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
+        prepareEngine()
+        guard let transcriber = session.transcriber else {
+            return completion(.failure(AudioFileTranscriptionError.noModel))
+        }
+        // SpeakFree's file path decodes/resamples audio and chunks long recordings with overlap.
+        // It loads the installed model if still cold, and writes no transcript or recording.
+        let work = FileAudioTranscription.start(at: url, with: transcriber)
+        fileTask = work
+        Task { [weak self] in
+            let result = await work.value
+            self?.fileTask = nil
+            completion(result)
+        }
+    }
+
+    func cancelFileTranscription() { fileTask?.cancel() }
 }
 
 extension SpeakFreeDictation: WakeConfirming {

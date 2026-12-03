@@ -255,6 +255,7 @@ struct VoiceLiveState: Equatable {
         case "awaitingApproval": return "The agent is waiting for your approval on the orb's card."
         case "speaking": return "Reading the reply aloud…"
         case "failed": return "That did not work: \(message ?? "unknown error")"
+        case "notice": return message ?? "Ready."
         default:
             return keyMode == "toggle" ? "Ready. Tap fn, say something, tap fn again."
                 : "Ready. Hold fn, say something, let go."
@@ -262,7 +263,7 @@ struct VoiceLiveState: Equatable {
     }
 
     /// Something is happening (the meter and transcript are live).
-    var isActive: Bool { connected && phase != "idle" && phase != "failed" }
+    var isActive: Bool { connected && phase != "idle" && phase != "failed" && phase != "notice" }
 }
 
 /// The hotkeys the onboarding names, as the user has them set.

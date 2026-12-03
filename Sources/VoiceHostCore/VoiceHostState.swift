@@ -351,9 +351,11 @@ public enum VoicePhase: Codable, Equatable, Sendable {
     case speaking
     /// Something failed; the message is short and user-facing.
     case failed(String)
+    /// A brief informational confirmation under the resting orb.
+    case notice(String)
 
     /// On the wire a phase is `{"name": …}`, plus `"mode"` for listening and transcribing and
-    /// `"message"` for failed, so socket clients read it without Swift's enum encoding.
+    /// `"message"` for failed and notice, so socket clients read it without Swift's enum encoding.
     private enum CodingKeys: String, CodingKey { case name, mode, message }
 
     public var name: String {
@@ -365,6 +367,7 @@ public enum VoicePhase: Codable, Equatable, Sendable {
         case .awaitingApproval: "awaitingApproval"
         case .speaking: "speaking"
         case .failed: "failed"
+        case .notice: "notice"
         }
     }
 
@@ -373,7 +376,7 @@ public enum VoicePhase: Codable, Equatable, Sendable {
         try c.encode(name, forKey: .name)
         switch self {
         case .listening(let mode), .transcribing(let mode): try c.encode(mode, forKey: .mode)
-        case .failed(let message): try c.encode(message, forKey: .message)
+        case .failed(let message), .notice(let message): try c.encode(message, forKey: .message)
         default: break
         }
     }
@@ -389,6 +392,7 @@ public enum VoicePhase: Codable, Equatable, Sendable {
         case "awaitingApproval": self = .awaitingApproval
         case "speaking": self = .speaking
         case "failed": self = .failed((try? c.decode(String.self, forKey: .message)) ?? "")
+        case "notice": self = .notice(try c.decode(String.self, forKey: .message))
         default:
             throw DecodingError.dataCorruptedError(forKey: .name, in: c, debugDescription: "Unknown phase \(name)")
         }
@@ -444,9 +448,11 @@ public enum VoiceHostAction: Codable, Equatable, Sendable {
     case orbClicked
     /// Start a take directly (the socket's `ask` and `dictate`).
     case start(VoiceMode)
+    /// Transcribe one local audio file and copy its text to the clipboard.
+    case transcribeAudio(URL)
     /// Stop recording and send the take on.
     case stop
-    /// Throw away the current take or interrupt the brain.
+    /// Throw away the current take, cancel file transcription delivery or interrupt the brain.
     case cancel
     case approve(id: String)
     case deny(id: String)
@@ -475,6 +481,8 @@ public protocol VoiceHostActing: AnyObject {
 /// back through the `VoiceHostActing` it was given.
 @MainActor
 public protocol VoiceHostPresenting: AnyObject {
+    var intendsToTuckOrb: Bool { get }
+    func setOrbInsideNotch(_ inside: Bool)
     func render(_ state: VoiceHostState)
     func renderConversation(_ rows: [ConversationRow])
     /// The window that made the orb's screen full screen, given before the state that hides the
@@ -486,6 +494,8 @@ public protocol VoiceHostPresenting: AnyObject {
 }
 
 extension VoiceHostPresenting {
+    public var intendsToTuckOrb: Bool { false }
+    public func setOrbInsideNotch(_ inside: Bool) {}
     /// A presenter that shows no conversation ignores it.
     public func renderConversation(_ rows: [ConversationRow]) {}
     public func renderFullScreenEvidence(_ evidence: VoiceFullScreenEvidence?) {}
@@ -498,6 +508,7 @@ extension VoiceHostPresenting {
 public struct VoiceOrbReport: Codable, Equatable, Sendable {
     public enum Intent: String, Codable, Sendable {
         case shown
+        case tuckedInsideNotch
         /// `VoiceHostState.hiddenForFullScreen`.
         case hiddenForFullScreen
     }

@@ -35,7 +35,7 @@ enum Env {
         value("SOCKET", in: environment) != nil || value("CONFIG", in: environment) != nil
     }
     /// Act on the user's windows and apps without being asked: apply `startupLoadout` at
-    /// launch, re-apply the active loadout when displays change, and launch (and relaunch)
+    /// launch, offer an opted-in loadout confirmation when displays change, and launch (and relaunch)
     /// the `apps.autoLaunch` siblings with their default placement. An isolated instance
     /// still moves real windows through Accessibility, so it does none of this unless
     /// `MACHUD_APPLY_STARTUP=1`.

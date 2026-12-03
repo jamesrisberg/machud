@@ -42,14 +42,21 @@ extension LayoutStore {
     }
 }
 
-/// Re-applies the active loadout when the set of attached displays changes.
+/// Reports when the set of attached displays changes, so UI can adapt and an opted-in
+/// loadout confirmation can be offered.
 /// `didChangeScreenParametersNotification` fires in bursts (and for resolution or
 /// arrangement changes too), so it is debounced and compared by display identity.
 @MainActor
 final class DisplayWatcher {
     /// Identity of the attached displays, order-independent.
     var signature: () -> [String] = {
-        NSScreen.screens.map { $0.persistentID ?? "cg:\($0.displayID)" }.sorted()
+        NSScreen.screens.map { DisplayWatcher.id(for: $0) }.sorted()
+    }
+    /// Persistent model ids can be shared by identical monitors without serial numbers;
+    /// the current CG id distinguishes them and makes a reconnect invalidate a pending answer.
+    static func id(for screen: NSScreen) -> String { id(persistentID: screen.persistentID, displayID: screen.displayID) }
+    static func id(persistentID: String?, displayID: CGDirectDisplayID) -> String {
+        "\(persistentID ?? "display")|cg:\(displayID)"
     }
     var debounce: TimeInterval = 1.0
     /// What to do once the display set has settled on something new.

@@ -95,7 +95,7 @@ public final class VoiceHostController: VoiceHostActing {
     static let wakeConfirmUnavailable = "This voice host has no speech model to confirm the wake phrase with."
     static let wakeModelMissing = "The wake phrase's model is not installed"
     static let hostQuit = "The voice host quit"
-    static let modelMissing = "Speech model not installed"
+    nonisolated static let modelMissing = "Speech model not installed"
     static let brainStarting = "The brain is starting."
     static let brainConnecting = "Connecting to the brain…"
     static let noSession = "There is no agent session to open"
@@ -128,6 +128,11 @@ public final class VoiceHostController: VoiceHostActing {
     let wakeModels: [WakePhraseModel]
     /// Transcribes what woke the listener, to confirm the phrase; nil confirms none.
     private let wakeConfirmer: WakeConfirming?
+    private let audioFiles: AudioFileTranscribing?
+    private let copyTranscript: ((String) -> Bool)?
+    private var fileTranscribing = false
+    private var fileCancelled = false
+    static let fileTranscriptionBusy = "An audio file is still being transcribed"
     private let brainStateRoot: URL
     /// Where the conversation is kept between launches; nil keeps it only in memory.
     private let conversationStore: ConversationStoring?
@@ -291,6 +296,8 @@ public final class VoiceHostController: VoiceHostActing {
     ///   - wake: nil without a microphone for it.
     ///   - wakeModels: the wake phrases there are models for, and their files.
     ///   - wakeConfirmer: transcribes what woke the listener, to confirm the phrase.
+    ///   - audioFiles: transcribes dropped files with the shared speech model.
+    ///   - copyTranscript: writes a finished file transcript to the clipboard.
     ///   - brainStateRoot: the folder per-workspace brain state directories go under.
     ///   - conversationStore: where the conversation is kept; nil keeps it in memory only.
     ///   - sessions: MacHUD's session broker; nil leaves `openSession` unavailable.
@@ -302,7 +309,9 @@ public final class VoiceHostController: VoiceHostActing {
     ///   - homeDirectory: the brain's workspace while `brain.workspacePath` is empty.
     init(settings: VoiceHostSettings, dictation: DictationDriving, keys: VoiceKeySource?,
          brain: BrainDriving?, speaker: ReplySpeaking?, wake: WakeDriving?, wakeModels: [WakePhraseModel] = [],
-         wakeConfirmer: WakeConfirming? = nil, brainStateRoot: URL, conversationStore: ConversationStoring? = nil,
+         wakeConfirmer: WakeConfirming? = nil, audioFiles: AudioFileTranscribing? = nil,
+         copyTranscript: ((String) -> Bool)? = nil,
+         brainStateRoot: URL, conversationStore: ConversationStoring? = nil,
          sessions: SessionOpening? = nil, feed: TextFeeding? = nil,
          machudTools: MacHUDToolServer? = nil, machudStatus: MacHUDStatusReading? = nil,
          detectRuntimes: @escaping (BrainSettings) -> [BrainRuntimeDetection] = { BrainRuntimes.detect($0) },
@@ -320,6 +329,8 @@ public final class VoiceHostController: VoiceHostActing {
         self.wake = wake
         self.wakeModels = wakeModels
         self.wakeConfirmer = wakeConfirmer
+        self.audioFiles = audioFiles
+        self.copyTranscript = copyTranscript
         self.brainStateRoot = brainStateRoot
         self.conversationStore = conversationStore
         conversation = ConversationLog(record: conversationStore?.load())
@@ -442,11 +453,13 @@ public final class VoiceHostController: VoiceHostActing {
             if isSpeaking { return stopSpeech() }
             if take != nil { return stopTake() }
             switch state.phase {
-            case .idle, .failed: startTake(.agent, handsFree: true, trigger: trigger)
+            case .idle, .failed, .notice: startTake(.agent, handsFree: true, trigger: trigger)
             default: break
             }
         case .start(let mode):
             startTake(mode, handsFree: mode == .agent, trigger: trigger)
+        case .transcribeAudio(let url):
+            _ = transcribeAudioFile(url)
         case .stop:
             if take != nil { stopTake() } else if isSpeaking { stopSpeech() }
         case .cancel:
@@ -485,9 +498,55 @@ public final class VoiceHostController: VoiceHostActing {
     /// Why the socket's `action name=` (`ask` or `dictate`) would not start a take, journaled as
     /// refused like any other take that never recorded; nil when it may.
     func socketRefusal(for mode: VoiceMode, action: String) -> String? {
-        let refusal = !settings.enabled ? Self.voiceOff : state.muted ? Self.voiceMuted : nil
+        let refusal = fileTranscribing ? Self.fileTranscriptionBusy
+            : !settings.enabled ? Self.voiceOff : state.muted ? Self.voiceMuted : nil
         if let refusal { refused(.socket(action: action), mode: mode, reason: refusal) }
         return refusal
+    }
+
+    /// A drop or `transcribe path=` reserves the shared speech model until it answers. Explicit
+    /// file work is available while muted too; it opens no microphone and sends nothing to the brain.
+    @discardableResult
+    func transcribeAudioFile(_ url: URL) -> String? {
+        let refusal: String?
+        if quitting { refusal = Self.hostQuit }
+        else if fileTranscribing { refusal = Self.fileTranscriptionBusy }
+        else if take != nil || dictation.isCapturing { refusal = Self.takeRecording }
+        else if !speechModelFree || wakeConfirmation != nil { refusal = "The speech model is busy. Try again when transcription finishes." }
+        else if agentBusy { refusal = Self.agentBusy }
+        else if !AudioFileType.accepts(url) { refusal = "Drop one audio file onto the orb" }
+        else if audioFiles == nil || copyTranscript == nil { refusal = "Audio file transcription is unavailable in this voice host" }
+        else { refusal = nil }
+        if let refusal {
+            showNotice(refusal)
+            return refusal
+        }
+        fileTranscribing = true
+        fileCancelled = false
+        stopSpeech()
+        silenceTurn()
+        refreshWake()
+        settle(.transcribing(.agent))
+        audioFiles?.transcribeFile(at: url) { [weak self] result in
+            guard let self else { return }
+            fileTranscribing = false
+            guard !quitting else { return }
+            defer { refreshWake() }
+            if fileCancelled {
+                fileCancelled = false
+                return settle(.idle)
+            }
+            switch result {
+            case .success(let text):
+                let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return fail("No speech found in the audio file") }
+                guard copyTranscript?(text) == true else { return fail("Could not copy transcript to clipboard") }
+                showMessage(.notice("Transcript copied to clipboard"))
+            case .failure(let error):
+                fail(error.localizedDescription)
+            }
+        }
+        return nil
     }
 
     /// The host is quitting: every take still in flight (recording, being transcribed, or sent
@@ -495,6 +554,10 @@ public final class VoiceHostController: VoiceHostActing {
     /// journaled after.
     func prepareToQuit() {
         guard !quitting else { return }
+        if fileTranscribing {
+            fileCancelled = true
+            audioFiles?.cancelFileTranscription()
+        }
         if let pending = wakeConfirmation {
             wakeConfirmation = nil
             refused(pending.trigger, mode: .agent, reason: Self.hostQuit)
@@ -516,6 +579,7 @@ public final class VoiceHostController: VoiceHostActing {
     /// Speaks `text` with the reply voice, whether or not replies are spoken (a preview from
     /// settings or onboarding); replaces anything being said. Nil once it is speaking, else why not.
     func say(_ text: String) -> String? {
+        guard !fileTranscribing else { return Self.fileTranscriptionBusy }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "say needs text=" }
         guard let speaker else { return Self.noSpeech }
@@ -527,14 +591,17 @@ public final class VoiceHostController: VoiceHostActing {
         speaker.append(text)
         speaker.finish()
         switch state.phase {
-        case .idle, .failed: state.phase = .speaking
+        case .idle, .failed, .notice: state.phase = .speaking
         default: break
         }
         return nil
     }
 
     private func cancel() {
-        if take != nil || dictation.isCapturing {
+        if fileTranscribing {
+            fileCancelled = true
+            audioFiles?.cancelFileTranscription()
+        } else if take != nil || dictation.isCapturing {
             cancelTake()
         } else if agentBusy, let brain {
             stopSpeech()
@@ -594,6 +661,9 @@ public final class VoiceHostController: VoiceHostActing {
 
     /// A refused take is journaled, and shown on the orb unless a take is already recording.
     private func startTake(_ mode: VoiceMode, handsFree: Bool, trigger: VoiceTakeTrigger) {
+        guard !fileTranscribing else {
+            return refused(trigger, mode: mode, reason: Self.fileTranscriptionBusy)
+        }
         stopSpeech()
         // A reply still streaming is never spoken into the open microphone.
         silenceTurn()
@@ -690,8 +760,8 @@ public final class VoiceHostController: VoiceHostActing {
         transcribeWake(detection.audio, pending)
     }
 
-    /// No take is being transcribed and no wake confirmation is running.
-    private var speechModelFree: Bool { transcribing.isEmpty && wakeTranscriptionsRunning == 0 }
+    /// No file, take or wake confirmation is being transcribed.
+    private var speechModelFree: Bool { !fileTranscribing && transcribing.isEmpty && wakeTranscriptionsRunning == 0 }
 
     /// What was transcribing is done: the wake waiting for it goes to the speech model.
     private func confirmWaitingWake() {
@@ -1013,11 +1083,15 @@ public final class VoiceHostController: VoiceHostActing {
     }
 
     private func fail(_ message: String) {
-        settle(.failed(message))
+        showMessage(.failed(message))
+    }
+
+    private func showMessage(_ phase: VoicePhase) {
+        settle(phase)
         let token = UUID()
         failureToken = token
         schedule(Self.failureDisplay) { [weak self] in
-            guard let self, failureToken == token, state.phase == .failed(message) else { return }
+            guard let self, failureToken == token, state.phase == phase else { return }
             state.phase = .idle
         }
     }
@@ -1083,6 +1157,7 @@ public final class VoiceHostController: VoiceHostActing {
     /// why it was not sent: nothing to send, the brain is off or cannot take a turn, an agent
     /// take is recording, or the agent is still working.
     public func send(typed text: String) -> String? {
+        guard !fileTranscribing else { return Self.fileTranscriptionBusy }
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return Self.nothingToSend }
         if !settings.enabled { return Self.voiceOff }
@@ -1384,7 +1459,8 @@ public final class VoiceHostController: VoiceHostActing {
     private func refreshWake() {
         defer { refreshWakeProblem() }
         guard let wake else { return }
-        let wanted = wakeWanted && take == nil && wakeModel?.store.status.installed == true ? settings.voice : nil
+        let wanted = wakeWanted && take == nil && !fileTranscribing && wakeModel?.store.status.installed == true
+            ? settings.voice : nil
         guard wanted != runningWake else { return }
         if runningWake != nil {
             refusePendingWake(wanted == nil ? wakeStopReason : Self.staleWake)
@@ -1419,6 +1495,7 @@ public final class VoiceHostController: VoiceHostActing {
         if state.muted { return Self.voiceMuted }
         if !settings.voice.wakeWordEnabled { return Self.wakeOff }
         if take != nil { return Self.takeRecording }
+        if fileTranscribing { return Self.fileTranscriptionBusy }
         return Self.wakeModelMissing
     }
 
@@ -1709,7 +1786,7 @@ public final class VoiceHostController: VoiceHostActing {
     /// A message under the orb that leaves a take or a turn alone: while one runs, the phase
     /// belongs to it, so the message goes on the card's progress lines instead.
     private func showNotice(_ message: String) {
-        if take == nil, !agentBusy, !isSpeaking {
+        if take == nil, transcribing.isEmpty, !fileTranscribing, !agentBusy, !isSpeaking {
             fail(message)
         } else if state.card != nil {
             state.card?.progress = Array(((state.card?.progress ?? []) + [message]).suffix(Self.progressLimit))

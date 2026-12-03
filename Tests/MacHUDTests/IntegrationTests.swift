@@ -246,6 +246,21 @@ final class SettingsFormTests: XCTestCase {
         XCTAssertNil(updated.browser)
         XCTAssertThrowsError(try MacHUDSettings.schema.validate(["trigger": "hyper"]))
     }
+
+    @MainActor
+    func testDesktopOrbPositionIsALayoutChoiceAndSurvivesReload() throws {
+        let decoder = JSONDecoder()
+        let old = try decoder.decode(Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.agentOrbPosition, .floating)
+        let form = SettingsForm.build(schema: MacHUDSettings.schema,
+                                      values: MacHUDSettings.values(config: old, enabled: true, orbsHidden: false))
+        let layout = try XCTUnwrap(form.sections.first { $0.title == "Layout" })
+        XCTAssertTrue(layout.rows.contains { $0.key == "agentOrbPosition" })
+        let parsed = try MacHUDSettings.schema.validate(["agentOrbPosition": "notch"])
+        let saved = try JSONEncoder().encode(MacHUDSettings.applying(parsed, to: old))
+        XCTAssertEqual(try decoder.decode(Config.self, from: saved).agentOrbPosition, .notch)
+        XCTAssertThrowsError(try MacHUDSettings.schema.validate(["agentOrbPosition": "bottom"]))
+    }
 }
 
 // MARK: - Placement defaults

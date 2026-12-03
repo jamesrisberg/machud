@@ -7,6 +7,8 @@ import Foundation
 struct OrbAnimator: Equatable {
     /// 0 = resting orb, 1 = waveform body.
     private(set) var stretch: CGFloat
+    /// 0 below the notch, 1 fully inside it.
+    var tuckProgress: CGFloat = 0
     /// Smoothed input level, 0...1.
     private(set) var level: CGFloat = 0
     /// How much of the resting float applies, 0...1: eases in when the orb rests and out when
@@ -37,7 +39,7 @@ struct OrbAnimator: Equatable {
 
     /// The float runs while the orb rests with nothing under it (no card, no message).
     static func floatTarget(for scene: OrbScene, reduceMotion: Bool) -> CGFloat {
-        scene.motion == .idle && scene.card == nil && scene.errorMessage == nil && !reduceMotion ? 1 : 0
+        scene.motion == .idle && !scene.tucked && scene.card == nil && scene.errorMessage == nil && !reduceMotion ? 1 : 0
     }
 
     /// `other` with the morph pinned at `stretch` and the armed look at `armed` (snapshots of
@@ -54,11 +56,16 @@ struct OrbAnimator: Equatable {
 
     mutating func advance(dt: Double, scene: OrbScene, level input: Double, reduceMotion: Bool) {
         let target = Self.target(for: scene)
+        let tuckTarget: CGFloat = scene.tucked ? 1 : 0
         if reduceMotion {
             stretch = target
+            tuckProgress = tuckTarget
         } else {
-            stretch += (target - stretch) * CGFloat(1 - exp(-dt * Self.stretchRate))
+            let step = CGFloat(1 - exp(-dt * Self.stretchRate))
+            stretch += (target - stretch) * step
             if abs(target - stretch) < Self.settleEpsilon { stretch = target }
+            tuckProgress += (tuckTarget - tuckProgress) * step
+            if abs(tuckTarget - tuckProgress) < Self.settleEpsilon { tuckProgress = tuckTarget }
         }
         // Fast attack, gentler release (SpeakFree's bars use the same shape). A non-finite level
         // is ignored: clamping passes NaN through, and the level would stay NaN for good.
@@ -84,6 +91,8 @@ struct OrbAnimator: Equatable {
 
     /// Nothing will change until the next state: the driver timer can stop.
     func isSettled(for scene: OrbScene, reduceMotion: Bool = false) -> Bool {
+        guard tuckProgress == (scene.tucked ? 1 : 0) else { return false }
+        if scene.tucked { return true }
         guard stretch == Self.target(for: scene), float == Self.floatTarget(for: scene, reduceMotion: reduceMotion),
               armed == Self.armedTarget(for: scene)
         else { return false }

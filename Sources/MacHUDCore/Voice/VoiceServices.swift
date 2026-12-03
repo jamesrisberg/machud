@@ -9,6 +9,8 @@ final class VoiceServices: NSObject {
     let supervisor: VoiceHostSupervisor
     let connection: VoiceHostConnection
     let settingsModel: VoiceSettingsModel
+    /// Rapid picker changes must reach the child in the same order they were saved.
+    private let layoutQueue = DispatchQueue(label: "machud.voice.orb-layout")
     /// Opens the settings window on a tab ("voice" or "brain").
     var openSettings: ((String) -> Void)?
 
@@ -25,7 +27,10 @@ final class VoiceServices: NSObject {
         }
         // Only connecting and disconnecting matter to the tabs; the menu reads the latest
         // state when it opens.
-        connection.onConnectionChange = { [weak self] in self?.settingsModel.hostAvailabilityChanged() }
+        connection.onConnectionChange = { [weak self] in
+            self?.sendOrbPosition()
+            self?.settingsModel.hostAvailabilityChanged()
+        }
         connection.onStateChange = { [weak self] in
             guard let self else { return }
             self.settingsModel.hostStateChanged(self.connection.state)
@@ -47,6 +52,24 @@ final class VoiceServices: NSObject {
     }
 
     func start() { supervisor.start() }
+
+    func setOrbPosition(_ position: AgentOrbPosition) {
+        let inside = position == .notch
+        guard supervisor.orbInsideNotch != inside else { return }
+        supervisor.orbInsideNotch = inside
+        sendOrbPosition()
+    }
+
+    private func sendOrbPosition() {
+        guard connection.isConnected else { return }
+        connection.request("orbLayout", ["insideNotch": String(supervisor.orbInsideNotch)], queue: layoutQueue) { result in
+            switch result {
+            case .success(let reply) where reply["ok"] as? Bool == true: break
+            case .success(let reply): NSLog("MacHUD: orb placement: %@", reply["error"] as? String ?? "request failed")
+            case .failure(let error): NSLog("MacHUD: orb placement: %@", String(describing: error))
+            }
+        }
+    }
 
     func stop() {
         connection.disconnect()

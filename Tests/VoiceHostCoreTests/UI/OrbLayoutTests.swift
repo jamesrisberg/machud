@@ -60,9 +60,20 @@ final class OrbLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(center - pulsed / 2, 0, "and its top must not cross the anchor")
     }
 
-    func testWaveformWindowIsExactlyTheBodyAndItsTuck() {
-        let size = OrbLayout.windowSize(stretch: 1, geometry: notched)
-        XCTAssertEqual(size, CGSize(width: 185, height: OrbLayout.waveformHeight + OrbLayout.notchTuck))
+    @MainActor
+    func testWaveformEdgesMatchTheNotchAfterAppKitPlacesTheWindow() throws {
+        let notch = try XCTUnwrap(notched.notchRect)
+        let frame = OrbLayout.windowFrame(stretch: 1, geometry: notched)
+        let panel = HUDPanelWindow(contentRect: .zero, keyable: false, level: HUDPanelWindow.notchAnchorLevel)
+        let view = OrbView(geometry: notched)
+        view.animator = OrbAnimator(stretch: 1)
+        panel.contentView = view
+        panel.setFrame(frame, display: false)
+
+        let body = panel.convertToScreen(view.convert(view.shapeRect().rect, to: nil))
+        XCTAssertEqual(body.minX, notch.minX)
+        XCTAssertEqual(body.maxX, notch.maxX)
+        XCTAssertEqual(panel.frame.height, OrbLayout.waveformHeight + OrbLayout.notchTuck)
     }
 
     /// The flush waveform body reaches up into the camera housing, so the housing's rounded
@@ -102,6 +113,23 @@ final class OrbLayoutTests: XCTestCase {
         let frame = notched.anchorFrame(for: size)
         XCTAssertEqual(frame.midX, 756)
         XCTAssertEqual(frame.maxY, 982 - 32)
+    }
+
+    func testTuckedOrbFitsBehindTheHousingAndFloatsOnAPlainDisplay() throws {
+        let notch = try XCTUnwrap(notched.notchRect)
+        let tucked = OrbLayout.windowFrame(stretch: 0, geometry: notched, tuckProgress: 1)
+        XCTAssertTrue(notch.contains(tucked))
+        let below = OrbLayout.windowFrame(stretch: 0, geometry: notched)
+        let halfway = OrbLayout.windowFrame(stretch: 0, geometry: notched, tuckProgress: 0.5)
+        XCTAssertGreaterThan(halfway.minY, below.minY)
+        XCTAssertLessThan(halfway.minY, tucked.minY)
+        XCTAssertEqual(tucked.midX, below.midX)
+        XCTAssertTrue(OrbLayout.pointerAtNotch(CGPoint(x: notch.midX, y: notch.maxY), geometry: notched))
+        XCTAssertTrue(OrbLayout.pointerAtNotch(CGPoint(x: notch.midX, y: notch.minY - 2), geometry: notched))
+        XCTAssertFalse(OrbLayout.pointerAtNotch(CGPoint(x: notch.maxX + 1, y: notch.midY), geometry: notched))
+        XCTAssertFalse(OrbLayout.pointerAtNotch(CGPoint(x: plain.screenFrame.midX, y: plain.screenFrame.maxY), geometry: plain))
+        XCTAssertEqual(OrbLayout.windowFrame(stretch: 0, geometry: plain, tuckProgress: 1),
+                       OrbLayout.windowFrame(stretch: 0, geometry: plain))
     }
 
     func testCardHangsBelowTheRestingOrbCenteredOnTheScreen() {

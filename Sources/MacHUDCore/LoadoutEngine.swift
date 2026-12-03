@@ -330,15 +330,16 @@ final class LoadoutEngine {
     enum AutomaticApply {
         /// `startupLoadout`, about two seconds after launch.
         case startup
-        /// The active loadout again, after the set of displays changed.
+        /// The user confirmed the active loadout again after the set of displays changed.
         case displaysChanged
     }
 
-    /// Apply `loadout` without `clear` because of `why`, and say so: a refused loadout (one that
+    /// Apply `loadout` without `clear` at startup or after a confirmed display-change prompt,
+    /// and say so: a refused loadout (one that
     /// spans desktops or displays while that is off) in one toast, the engine having logged it.
-    func applyAutomatically(_ loadout: Loadout, _ why: AutomaticApply) {
+    func applyAutomatically(_ loadout: Loadout, _ why: AutomaticApply, screen: NSScreen? = nil) {
         if why == .startup { NSLog("MacHUD: applying startup loadout '%@'", loadout.name) }
-        apply(loadout, clear: false) { [weak self] report in
+        apply(loadout, clear: false, screen: screen) { [weak self] report in
             guard let self else { return }
             switch why {
             case .startup:

@@ -6,7 +6,26 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+
+### Added
+- Get a macOS notification when a new stable SpeakFree release is available to review for
+  MacHUD's dictation engine. Enable the daily check with `scripts/speakfree-updates.py install`.
+- Choose **Top center, floating** or **Inside the notch** under Settings → MacHUD → Layout →
+  Desktop agent orb. In notch mode the idle orb slides out when you point at the notch or
+  start a voice interaction. Displays without a notch use the floating position.
+- Drop an audio file onto the floating agent orb to transcribe it locally with the installed
+  speech model and copy the transcript to your clipboard. Long recordings are handled in
+  chunks; the orb shows when transcription finishes or fails. Also available through
+  `machud voice transcribe path=/absolute/path/to/audio.m4a`.
+
+### Changed
+- Connecting or disconnecting a monitor leaves your windows alone by default. Enable
+  **Ask to reapply loadout when displays change** in Settings → MacHUD → Layout to receive
+  a popup; windows move only after you choose **Reapply Loadout**. Leaving them as they are
+  is the default response. The dock and widgets still adapt to the connected displays.
+
 ### Fixed
+- The dictation waveform now lines up with both edges of the camera notch on Retina displays.
 - Shift-drag placement zones recover onto the desktop you are using.
 - Loadout transfers return windows from the staging monitor and verify that they reached the requested display.
 

@@ -71,9 +71,20 @@ setting and everything it turns on are under [Multi-desktop loadouts
 Screen references (`<ref>` above): a display name (`"DELL S2722QC"`), `main`, `builtin`, or an
 index into the display list.
 
-When the set of attached displays changes (debounced 1 s; resolution and
-arrangement changes do not count), the active loadout is re-applied without
-`clear`.
+When the set of attached displays changes (debounced 1 s; resolution and arrangement changes
+do not count), the dock and widgets adapt, and windows are left alone by default. Enable
+`machud settings set askToReapplyOnDisplayChange=true` (Settings → MacHUD → Layout →
+**Ask to reapply loadout when displays change**) to receive a popup for the active loadout.
+**Leave Windows As They Are** is the default; **Reapply Loadout** applies without `clear`.
+The screen under the pointer when the prompt appears is kept as the target for single-screen
+loadouts, even if the pointer moves before answering. A display or loadout change, editing
+the saved configuration, starting another apply, or disabling the setting invalidates the prompt.
+An isolated instance never offers this prompt unless `MACHUD_APPLY_STARTUP=1`.
+
+| Command | Args | Effect |
+| --- | --- | --- |
+| `display-reapply` | `status` (default) | `{ok, pending}`: null without a prompt, else `{id, loadout, screen, screenID}` |
+| `display-reapply` | `accept id=<prompt id>` / `dismiss id=<prompt id>` | the same decision as the popup; requires the current prompt's id, and acceptance checks the loadout and attached displays again. `{ok, reapplying}` when handled; stale or missing ids return `{ok: false, error}` |
 
 ### HUD summon
 
@@ -225,7 +236,8 @@ While it is off:
   name.
 - `apply` (and `plan=1`, and the preview) refuses a spanning loadout by name before anything
   moves, saying how to turn the setting on (`ok: false` and `error`). The startup loadout and
-  the re-apply after a display change do not run one either; a toast says so.
+  a display change do not run one either; the startup refusal is shown in a toast and no
+  display-change prompt is offered for a held-back loadout.
 - `spaces.policy` is not read, and `apply` switches desktops only to fetch the window of an app
   that has a single window and cannot open another (see [Placement plan](#placement-plan)).
 - `capture` takes one display, on the desktop showing: the default form, `screen=`, `layout=`
@@ -447,7 +459,7 @@ MacHUD also serves the HUDKit contract every MacHUD-aware app implements (see HU
 | `hello` | | `hudkit` version, `app`, `name`, `panels[] {id, title, symbol, ...}`, `verbs` |
 | `state` | | `panels[] {id, visible, mode, badge?, status?}`, sibling panels included |
 | `subscribe` | `events=state` (optional) | keeps the connection open and pushes `{"event": "state", "panels": [...]}` lines whenever a panel changes: through the socket, a hotkey, the menu, its close button, or a sibling app's own push |
-| `settings` | `get [key=]` / `set k=v ...` / `schema` | MacHUD's own settings: `enabled` (bool), `trigger` (shift/option/control/command/always), `gap` (int), `browser` (bundle id, empty = default), `orbsHidden` (bool), `toolDock.enabled`, `toolDock.position`, `toolDock.autoHide`, `toolDock.iconSize` (int, 24 to 96), `toolDock.magnify`, `hotkeys.loadoutMenu` and `hotkeys.dock` (`control+option+space` form, empty = off), `hotkeys.tapMilliseconds` (int, 50 to 1000, default 200: the wheel's hotkey let go within this time is a tap: the wheel does not show and the search bar opens), `menuBar.enabled` (bool), `menuBar.autoCollapseSeconds` (int, 0 = never), `menuBar.consumeSiblings` (bool, default true), `experimental.multiDesktopLoadouts` (bool, default false; see [Multi-desktop loadouts (experimental)](#multi-desktop-loadouts-experimental)). `set` validates every value first; `schema` returns the `HUDSettingsSchema` the settings window renders |
+| `settings` | `get [key=]` / `set k=v ...` / `schema` | MacHUD's own settings: `enabled` (bool), `trigger` (shift/option/control/command/always), `gap` (int), `browser` (bundle id, empty = default), `agentOrbPosition` (floating/notch), `orbsHidden` (bool), `toolDock.enabled`, `toolDock.position`, `toolDock.autoHide`, `toolDock.iconSize` (int, 24 to 96), `toolDock.magnify`, `hotkeys.loadoutMenu` and `hotkeys.dock` (`control+option+space` form, empty = off), `hotkeys.tapMilliseconds` (int, 50 to 1000, default 200: the wheel's hotkey let go within this time is a tap: the wheel does not show and the search bar opens), `menuBar.enabled` (bool), `menuBar.autoCollapseSeconds` (int, 0 = never), `menuBar.consumeSiblings` (bool, default true), `experimental.multiDesktopLoadouts` (bool, default false; see [Multi-desktop loadouts (experimental)](#multi-desktop-loadouts-experimental)). `set` validates every value first; `schema` returns the `HUDSettingsSchema` the settings window renders |
 | `action` | `name=` | no app-specific actions yet |
 
 
@@ -877,6 +889,13 @@ Voice and Brain tabs do.
 
 ## Voice
 
+Settings → MacHUD → Layout → **Desktop agent orb** sets the resting position. Use
+`machud settings set agentOrbPosition=notch` to tuck it inside the camera housing, or
+`agentOrbPosition=floating` for the default top-center position. Point at the notch to
+reveal the orb. It also comes out for recording, transcription and agent replies, and stays
+accessible while a reply card is open. Displays without a camera notch use the floating orb.
+The dictation waveform hangs from the notch or menu bar in both modes.
+
 MacHUD runs its voice host, `Contents/Helpers/MacHUDVoice` (beside the `MacHUD` binary in a
 `swift build`), as a child process: it is started at launch unless `enabled` is off in
 `voice.json` (beside `layouts.json`, owned by the voice host), restarted after it exits (1, 2,
@@ -935,6 +954,7 @@ HUDKit's JSON-lines socket, one request per connection, served by `MacHUDVoice` 
 | Command | Args | Returns |
 | --- | --- | --- |
 | `hello` | | `name`, `version` (the enclosing MacHUD's), `pid` |
+| `orbLayout` | `insideNotch=true\|false` | Updates the running presenter. MacHUD sends its saved Layout preference when it changes and when the host connects. |
 | `state` | | `state`: the host's state, and `orb`: what the host intends for the orb, the window that hid it and the orb's window (both below) |
 | `subscribe` | `events=state,models` (optional) | keeps the connection open and pushes `{"event": "state", "state": {…}}` on every change (many times a second while listening) and `{"event": "models", "kokoro": {…}, "parakeet": {…}, "wake": […]}` as a model's status changes (its download progress) |
 | `settings` | `action=get` | `settings`: the whole settings object |
@@ -948,6 +968,7 @@ HUDKit's JSON-lines socket, one request per connection, served by `MacHUDVoice` 
 | `models` | `action=download id=parakeet` | downloads SpeakFree's default Parakeet model (English) through SpeakFreeLib's `ParakeetModelManager`, as SpeakFree does: the large files with byte progress, then FluidAudio fetches the rest and compiles it for this Mac. Returns the status; progress as above. Dictation uses it from the next take, without a restart. Without a speech model a dictation fails with "Speech model not installed" |
 | `models` | `action=download id=hey-jarvis` (or its `manifestId`) | downloads that wake phrase's model through VoiceKit's `ModelStore` into the models folder (`MACHUD_VOICE_MODELS_DIR`, else `~/Library/Application Support/MacHUD/Voice/Models`), each file checked against its pinned size and SHA-256. Returns the status; progress as above. Once it is installed the wake word listens, without a restart, if it is on and that is its phrase |
 | `history` | `action=status` (or `history status`) | `{ok, mode, shareWithSpeakFree, speakFreeInstalled, folder, default}`: the `history` setting as it resolves on this Mac now. `mode` is `off`, `text` or `textAndAudio`; `shareWithSpeakFree` is true only while SpeakFree is installed; `folder` is where takes are kept (or would be); `default` is true while no setting is saved |
+| `transcribe` | `path=/absolute/path/to/audio.m4a` | transcribes one local audio file with the installed speech model and copies the text to the clipboard, as dropping it onto the orb does. Returns `{ok, state}` when started; completion or failure arrives in `state` events and under the orb. Works while muted or with the brain off. Refused while recording, another transcription or wake confirmation is running, or the agent is working. `action name=cancel` cancels delivery; the model stays reserved until inference returns. Empty or failed transcriptions leave the clipboard alone. Long files use SpeakFree's chunked file transcription; the source file is left in place and no history copy is made |
 | `conversation` | | `{ok, threadId, rows[]}`: the conversation with the agent (below), oldest first; `threadId` is the brain's conversation it belongs to, null until the brain has named one |
 | `send` | `text=<text>` | sends `text` to the agent as a typed turn, to the same session as voice: `{ok, state}` once it is on its way, else `{ok: false, error}` without `text`, while the brain is off or cannot take a turn, while an agent take is recording, or while the agent is still working (`The agent is still working`). A refusal by the brain itself then shows under the orb, as for a spoken turn. Its reply is spoken only with `speakTypedReplies` |
 | `card` | `action=peek\|pin\|expand\|close` | sets `cardMode` (`peek`, `pinned`, `expanded`); `close` closes the card as its close button does (`dismiss`). Returns `{ok, state}` |
@@ -1187,8 +1208,9 @@ an agent take with that reason; starting, connecting and restarting do not. `ses
 brain's current session when its runtime drives one other apps show too (BrainKit's
 `sessionKey`, in the runtime's own form), and `sessionProvider` the app MacHUD opens it in, once MacHUD has named
 one (`sessions providers`); the reply card then offers "Open in <app>". `phase` is `{"name": …}`, one of `idle`, `listening`, `transcribing`,
-`working`, `awaitingApproval`, `speaking`, `failed`, plus `"mode": "dictation"|"agent"` for
-`listening` and `transcribing` and `"message"` for `failed`. `card` is `{prompt, reply,
+`working`, `awaitingApproval`, `speaking`, `failed`, `notice`, plus `"mode": "dictation"|"agent"` for
+`listening` and `transcribing` and `"message"` for `failed` or `notice` (a brief informational confirmation).
+`card` is `{prompt, reply,
 progress[], approval?: {id, summary, detail}, spokenUpTo?}`: while the reply is spoken the card shows
 it only up to `spokenUpTo` (`Character`s of `reply`, the end of the part being said), so the text
 appears in step with the voice; `reply` is always the whole reply so far, and the pinned and
@@ -1201,7 +1223,7 @@ waveform or the agent's pulse once it is false. It is never true with the agent 
 for a take started by the orb, the wake word or the socket.
 
 The `state` reply also has `orb`, read when asked (it is not part of the `state` events):
-`intended` is `shown` or `hiddenForFullScreen`. While the orb is hidden, `hiddenBy` is the window
+`intended` is `shown`, `tuckedInsideNotch` or `hiddenForFullScreen`. For full screen, `hiddenBy` is the window
 that made its screen full screen as HUDKit's full-screen check saw it (a drawn layer-0 window of
 the frontmost app whose bounds fill the screen): `{id, pid, app, frame, layer}`, the window
 server's window number, the owning process and its app name, the window's bounds and its level;
@@ -1320,6 +1342,8 @@ are in [MCP.md](MCP.md).
   absent means the main display). An `edge` key is read as that edge's position (and `offset`
   ignored); neither is written.
   `startupLoadout`: the name of a loadout applied at launch (see HUD loadouts).
+  `askToReapplyOnDisplayChange`: `false` by default; `true` offers a confirmation before
+  reapplying the active loadout after a monitor connects or disconnects.
   `experimental`: `{"multiDesktopLoadouts": false, "spacesPrivateAPI": false}`, every key optional (these are
   the defaults). `multiDesktopLoadouts` turns on loadouts that span several desktops or displays (see
   [Multi-desktop loadouts (experimental)](#multi-desktop-loadouts-experimental)); `spacesPrivateAPI` lets such an apply try SkyLight's private

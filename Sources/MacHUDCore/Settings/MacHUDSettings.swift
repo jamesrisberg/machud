@@ -11,6 +11,12 @@ final class MacHUDSettings {
               options: Trigger.allCases.map { .init(value: $0.rawValue, title: $0.title) }, group: "Snapping",
               help: "Hold while dragging a window to show the regions."),
         .init(key: "gap", title: "Gap between regions (points)", type: .int, default: .int(0), group: "Layout"),
+        .init(key: "agentOrbPosition", title: "Desktop agent orb", type: .enum, default: .string("floating"),
+              options: [.init(value: "floating", title: "Top center, floating"), .init(value: "notch", title: "Inside the notch")],
+              group: "Layout", help: "Inside the notch, the orb slides out for voice activity or when you point at the notch. On displays without a notch it floats at the top."),
+        .init(key: "askToReapplyOnDisplayChange", title: "Ask to reapply loadout when displays change", type: .bool,
+              default: .bool(false), group: "Layout",
+              help: "After connecting or disconnecting a monitor, ask before moving windows; off leaves your current arrangement alone."),
         .init(key: "browser", title: "Browser for web occupants", type: .string, group: "Layout",
               help: "Bundle id, e.g. com.google.Chrome. Empty uses the system default."),
         .init(key: "orbsHidden", title: "Hide parking orbs", type: .bool, default: .bool(false), group: "Parking",
@@ -78,6 +84,8 @@ final class MacHUDSettings {
     static func values(config: Config, enabled: Bool, orbsHidden: Bool) -> [String: Any] {
         ["enabled": enabled, "trigger": (config.trigger ?? .shift).rawValue, "gap": Int(config.gap ?? 0),
          "browser": config.browser ?? "", "orbsHidden": orbsHidden,
+         "askToReapplyOnDisplayChange": config.askToReapplyOnDisplayChange ?? false,
+         "agentOrbPosition": config.agentOrbPosition.rawValue,
          "hotkeys.loadoutMenu": HotKeyText.format((config.hotkeys ?? .defaults).loadoutMenu),
          "hotkeys.dock": HotKeyText.format((config.hotkeys ?? .defaults).dock),
          "hotkeys.tapMilliseconds": Int(((config.hotkeys ?? .defaults).tapThreshold * 1000).rounded()),
@@ -95,8 +103,14 @@ final class MacHUDSettings {
     /// The config-file settings among `values` (enabled and orbs live elsewhere).
     static func applying(_ values: [String: HUDSettingValue], to config: Config) -> Config {
         var c = config
+        if case .string(let raw)? = values["agentOrbPosition"], let position = AgentOrbPosition(rawValue: raw) {
+            c.agentOrbPosition = position
+        }
         if case .string(let raw)? = values["trigger"], let t = Trigger(rawValue: raw) { c.trigger = t }
         if case .int(let gap)? = values["gap"] { c.gap = Double(max(0, gap)) }
+        if case .bool(let on)? = values["askToReapplyOnDisplayChange"], on != (c.askToReapplyOnDisplayChange ?? false) {
+            c.askToReapplyOnDisplayChange = on
+        }
         if case .string(let browser)? = values["browser"] {
             let trimmed = browser.trimmingCharacters(in: .whitespaces)
             c.browser = trimmed.isEmpty ? nil : trimmed

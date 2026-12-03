@@ -85,16 +85,26 @@ enum OrbLayout {
     static func windowSize(stretch: CGFloat, geometry: HUDNotchGeometry) -> CGSize {
         let s = shape(stretch: stretch, geometry: geometry)
         let room = pulseRoom(stretch: stretch)
-        return CGSize(width: ceil(s.size.width + room),
+        // AppKit floors a window's fractional x origin. Round both edges outward so the
+        // view stays centered and can draw the waveform on the notch's half-point edges.
+        let centered = geometry.anchorFrame(for: CGSize(width: s.size.width + room, height: 0))
+        return CGSize(width: ceil(centered.maxX) - floor(centered.minX),
                       height: ceil(tuck(stretch: stretch, geometry: geometry) + s.topOffset + s.size.height
                                    + max(room / 2, bobRoom(stretch: stretch))))
     }
 
     /// The orb window's frame: centered under the notch (or hanging from the menu bar), its top
     /// the tuck above the anchor edge.
-    static func windowFrame(stretch: CGFloat, geometry: HUDNotchGeometry) -> CGRect {
-        geometry.anchorFrame(for: windowSize(stretch: stretch, geometry: geometry))
+    static func windowFrame(stretch: CGFloat, geometry: HUDNotchGeometry, tuckProgress: CGFloat = 0) -> CGRect {
+        let frame = geometry.anchorFrame(for: windowSize(stretch: stretch, geometry: geometry))
             .offsetBy(dx: 0, dy: tuck(stretch: stretch, geometry: geometry))
+        return frame.offsetBy(dx: 0, dy: geometry.hasNotch ? ((geometry.topAnchorY - frame.minY) * tuckProgress).rounded() : 0)
+    }
+
+    /// Include the first few points below the housing so approaching its bottom edge works too.
+    static func pointerAtNotch(_ point: CGPoint, geometry: HUDNotchGeometry) -> Bool {
+        guard let notch = geometry.notchRect else { return false }
+        return (notch.minX...notch.maxX).contains(point.x) && (notch.minY - 3...notch.maxY).contains(point.y)
     }
 
     // MARK: Resting float
@@ -125,9 +135,9 @@ enum OrbLayout {
     }
 
     /// The resting orb in screen coordinates, `bob` points below its rest position.
-    static func orbFrame(geometry: HUDNotchGeometry, bob: CGFloat = 0) -> CGRect {
-        let midX = geometry.anchorFrame(for: CGSize(width: orbDiameter, height: orbDiameter)).midX
-        return CGRect(x: midX - orbDiameter / 2, y: geometry.topAnchorY - orbTopGap - bob - orbDiameter,
+    static func orbFrame(geometry: HUDNotchGeometry, bob: CGFloat = 0, tuckProgress: CGFloat = 0) -> CGRect {
+        let frame = windowFrame(stretch: 0, geometry: geometry, tuckProgress: tuckProgress)
+        return CGRect(x: frame.midX - orbDiameter / 2, y: frame.maxY - orbTopGap - bob - orbDiameter,
                       width: orbDiameter, height: orbDiameter)
     }
 

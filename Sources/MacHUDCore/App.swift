@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var machud: MacHUDServices!
     private var catalog: CatalogServices!
     private var displays: DisplayWatcher!
+    private var displayReapply: DisplayLoadoutReapply?
     private var menuBar: MenuBarManager!
     private var menuHost: MenuHostPublisher!
     private var toolDock: ToolDock!
@@ -166,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         loadoutMenu.library = library
         installHUDSummon(loadoutMenu)
+        installDisplayReapply()
         loadoutMenu.widgetsState = { [weak widgets, weak hudSummon] in
             guard let widgets, !widgets.servingApps.isEmpty else { return nil }
             // As the user left them: the summon's own raising is not theirs to lower.
@@ -205,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate {
     func applicationWillTerminate(_ notification: Notification) {
+        displayReapply?.cancel()
         voice?.stop()
         toolDock?.withdraw()
         menuHost?.withdraw()
@@ -409,6 +412,14 @@ extension AppDelegate {
         services.registerControl(control)
         machud.settingsWindow.model.voice = services.settingsModel
         voice = services
+        services.setOrbPosition(store.config.agentOrbPosition)
+        let previous = store.onChange
+        store.onChange = { [weak store, weak services] in
+            previous?()
+            MainActor.assumeIsolated {
+                if let store { services?.setOrbPosition(store.config.agentOrbPosition) }
+            }
+        }
         services.start()
     }
 
@@ -559,15 +570,38 @@ extension AppDelegate {
         onboarding?.model.wheelOffersWidgets = !widgets.servingApps.isEmpty
     }
 
-    /// The set of attached displays changed: pin by-name references to the displays now
-    /// present, then re-apply the active loadout on the screen under the pointer (not in an
-    /// isolated instance; see `Env.autoApply`).
+    /// Keep the dock, widgets and display references current regardless of whether the user
+    /// wants loadout suggestions. Windows only move after the opted-in prompt is accepted.
     fileprivate func displaysChanged() {
         toolDock.refresh()
         widgets.configChanged()
         store.pinDisplays()
-        guard Env.autoApply, let name = engine.activeLoadout, let loadout = store.loadout(named: name) else { return }
-        engine.applyAutomatically(loadout, .displaysChanged)
+        displayReapply?.displaysChanged()
+    }
+
+    fileprivate func installDisplayReapply() {
+        let gate = DisplayLoadoutReapply(context: { [weak self] in
+            guard let self, Env.autoApply, store.config.askToReapplyOnDisplayChange == true,
+                  engine.applying == nil, let name = engine.activeLoadout,
+                  let loadout = store.loadout(named: name),
+                  ExperimentalLoadouts.refusal(for: loadout, in: store.config) == nil else { return nil }
+            return .init(loadout: loadout, displays: displays.signature(), configuration: store.config)
+        }, target: { [weak engine] in
+            guard let screen = engine?.screen(nil) else { return nil }
+            return .init(id: DisplayWatcher.id(for: screen), name: screen.localizedName)
+        }, prompt: DisplayReapplyPopup(), apply: { [weak engine] request in
+            guard let screen = NSScreen.screens.first(where: { DisplayWatcher.id(for: $0) == request.target.id }) else { return }
+            engine?.applyAutomatically(request.context.loadout, .displaysChanged, screen: screen)
+        })
+        displayReapply = gate
+        gate.register(on: control)
+        let previousChange = store.onChange
+        store.onChange = { [weak gate] in
+            previousChange?()
+            MainActor.assumeIsolated { gate?.contextChanged() }
+        }
+        let previousApply = engine.onWillApply
+        engine.onWillApply = { [weak gate] in previousApply?(); gate?.cancel() }
     }
 }
 

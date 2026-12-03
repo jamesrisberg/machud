@@ -2,6 +2,17 @@ import XCTest
 @testable import VoiceHostCore
 
 final class OrbSceneTests: XCTestCase {
+    func testClipboardConfirmationIsInformationalAndExpires() {
+        let now = Date()
+        var tracker = OrbSceneTracker()
+        tracker.ingest(VoiceHostState(phase: .notice("Transcript copied to clipboard")), now: now)
+        let shown = tracker.scene(now: now)
+        XCTAssertEqual(shown.tint, .resting)
+        XCTAssertEqual(shown.accessibilityStatus, "Transcript copied to clipboard")
+        XCTAssertEqual(shown.errorMessage, "Transcript copied to clipboard")
+        XCTAssertNil(tracker.scene(now: now.addingTimeInterval(4)).errorMessage)
+    }
+
     private let t0 = Date(timeIntervalSinceReferenceDate: 1000)
     private let card = VoiceCard(prompt: "What's on my calendar?", reply: "Two meetings.")
 
@@ -12,6 +23,35 @@ final class OrbSceneTests: XCTestCase {
     }
 
     // MARK: Phase mapping
+
+    func testNotchPlacementOnlyTucksAtRestAndKeepsTheOrbReachableAfterHover() {
+        var tracker = OrbSceneTracker()
+        func tucked(_ offset: Double = 0) -> Bool {
+            tracker.scene(now: t0.addingTimeInterval(offset), tuckWhenIdle: true).tucked
+        }
+        XCTAssertFalse(tracker.scene(now: t0).tucked)
+        XCTAssertTrue(tucked())
+        tracker.ingest(VoiceHostState(muted: true), now: t0)
+        XCTAssertTrue(tucked())
+        tracker.setHovering(true, now: t0)
+        XCTAssertFalse(tucked())
+        tracker.setHovering(false, now: t0)
+        XCTAssertFalse(tucked(0.1))
+        XCTAssertTrue(tucked(OrbSceneTracker.hoverGrace + 0.01))
+
+        for phase: VoicePhase in [.listening(.agent), .transcribing(.agent), .working, .speaking, .awaitingApproval,
+                                  .listening(.dictation), .transcribing(.dictation), .notice("Done"), .failed("Failed")] {
+            tracker.ingest(VoiceHostState(phase: phase), now: t0)
+            XCTAssertFalse(tucked(1), "\(phase)")
+        }
+        XCTAssertTrue(tucked(OrbSceneTracker.failureDisplay + 1))
+        tracker.ingest(VoiceHostState(gesturePending: true), now: t0)
+        XCTAssertFalse(tucked(1))
+        tracker.ingest(VoiceHostState(card: card, cardMode: .pinned), now: t0)
+        XCTAssertFalse(tucked(1))
+        tracker.ingest(VoiceHostState(hiddenForFullScreen: true), now: t0)
+        XCTAssertTrue(tracker.scene(now: t0, tuckWhenIdle: true).hidden)
+    }
 
     func testIdleIsARestingOrbThatBreathesAndFloats() {
         let s = scene(VoiceHostState())

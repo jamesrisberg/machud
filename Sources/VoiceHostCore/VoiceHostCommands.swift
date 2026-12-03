@@ -8,13 +8,14 @@ import VoiceKit
 /// `action name=say text=`, `brain status`, `models status|download id=kokoro|parakeet|<wake id>`,
 /// `history status`, `secret set|clear name=grok [value=]` (values are written, never read
 /// back), `conversation` (the conversation's rows), `send text=` (a typed turn to the agent),
+/// `transcribe path=` (an audio file to the clipboard),
 /// `card peek|pin|expand|close`, `takes [limit=]` (the take journal's newest records) and `quit`.
 /// `subscribe` is `HUDSocketServer`'s own; `publish(_:on:)` feeds it `state` events and
 /// `publishModels(_:on:)` its `models` events.
 @MainActor
 final class VoiceHostCommands {
     static let verbs = ["hello", "state", "settings", "action", "brain", "models", "history", "secret",
-                        "conversation", "send", "card", "takes", "quit"]
+                        "conversation", "send", "transcribe", "card", "takes", "orbLayout", "quit"]
     /// How many records `takes` returns without `limit=`.
     static let takesDefaultLimit = 20
     /// `card`'s states and the card mode each sets (`close` also dismisses the card).
@@ -95,6 +96,12 @@ final class VoiceHostCommands {
                     "pid": Int(ProcessInfo.processInfo.processIdentifier)]
         case "state":
             return ["ok": true, "state": Self.jsonObject(controller.state), "orb": Self.jsonObject(orbReport())]
+        case "orbLayout":
+            guard let raw = args["insideNotch"], let inside = Bool(raw) else {
+                return ["ok": false, "error": "orbLayout needs insideNotch=true or false"]
+            }
+            controller.presenter?.setOrbInsideNotch(inside)
+            return ["ok": true]
         case "settings":
             return settings(args)
         case "action":
@@ -113,6 +120,14 @@ final class VoiceHostCommands {
         case "send":
             if let refusal = controller.send(typed: args["text"] ?? "") {
                 return ["ok": false, "error": args["text"] == nil ? "send needs text=" : refusal]
+            }
+            return ["ok": true, "state": Self.jsonObject(controller.state)]
+        case "transcribe":
+            guard let path = args["path"], path.hasPrefix("/") else {
+                return ["ok": false, "error": "transcribe needs path= with an absolute audio file path"]
+            }
+            if let refusal = controller.transcribeAudioFile(URL(fileURLWithPath: path)) {
+                return ["ok": false, "error": refusal]
             }
             return ["ok": true, "state": Self.jsonObject(controller.state)]
         case "card":
@@ -155,7 +170,8 @@ final class VoiceHostCommands {
     /// window now (none from a headless host).
     private func orbReport() -> VoiceOrbReport {
         let hidden = controller.state.hiddenForFullScreen
-        return VoiceOrbReport(intended: hidden ? .hiddenForFullScreen : .shown,
+        let placement: VoiceOrbReport.Intent = controller.presenter?.intendsToTuckOrb == true ? .tuckedInsideNotch : .shown
+        return VoiceOrbReport(intended: hidden ? .hiddenForFullScreen : placement,
                               hiddenBy: hidden ? controller.fullScreenEvidence : nil,
                               window: controller.presenter?.orbWindowReport())
     }

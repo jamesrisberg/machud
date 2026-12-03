@@ -38,6 +38,7 @@ final class OrbSnapshotTests: XCTestCase {
             ("11-speaking-card", VoiceHostState(phase: .speaking, card: card), nil, [], false),
             ("12-idle-hover-peek", VoiceHostState(card: card), nil, [], true),
             ("13-failed", VoiceHostState(phase: .failed("Speech model not installed")), nil, [], false),
+            ("17-file-transcript-copied", VoiceHostState(phase: .notice("Transcript copied to clipboard")), nil, [], false),
             ("14-hidden-full-screen", VoiceHostState(phase: .working, card: card, hiddenForFullScreen: true), nil, [], false),
         ]
         for (name, state, stretch, levels, hovering) in cases {

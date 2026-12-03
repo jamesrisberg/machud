@@ -88,6 +88,12 @@ final class VoiceHost {
             wakeModels: wakeModels,
             // The wake phrase is confirmed with the dictation's speech model.
             wakeConfirmer: speakFree,
+            audioFiles: speakFree,
+            copyTranscript: { text in
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                return pasteboard.setString(text, forType: .string)
+            },
             brainStateRoot: support.appendingPathComponent("Brain"),
             // The conversation is the brain's: kept only where a brain can run.
             conversationStore: environment.noBrain ? nil : ConversationFile(url: conversationFile),

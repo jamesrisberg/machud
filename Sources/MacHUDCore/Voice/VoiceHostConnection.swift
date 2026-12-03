@@ -42,9 +42,10 @@ final class VoiceHostConnection {
 
     /// Sends one request. A host that is not listening answers `Unreachable`.
     func request(_ command: String, _ args: [String: String], timeout: TimeInterval = 10,
+                 queue: DispatchQueue = .global(qos: .userInitiated),
                  completion: @escaping @MainActor (Result<[String: Any], Error>) -> Void) {
         let path = self.path
-        DispatchQueue.global(qos: .userInitiated).async {
+        queue.async {
             let result: Result<[String: Any], Error> = Result {
                 do {
                     return try HUDSocketClient(path: path, timeout: timeout).request(command, args: args)
