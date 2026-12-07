@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-03T21:10:58Z",
+  "updatedAt": "2026-12-07T14:03:19Z",
   "hudkit": "0.5.3",
   "apps": [
     {
@@ -9,12 +9,12 @@
       "name": "MacHUD",
       "kind": "umbrella",
       "summary": "A heads-up display for your Mac. Window loadouts, a tool dock, and a family of hover and windowed apps",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "minOS": "14.0",
-      "download": "https://github.com/jamesrisberg/machud/releases/download/v0.6.0/MacHUD-0.6.0.zip",
-      "sha256": "b2e449c0a3d274a73f9679770289e5b5e4244036cbb1ef21fccde63ee551056b",
-      "size": 28592689,
-      "publishedAt": "2026-12-03T21:10:58Z",
+      "download": "https://github.com/jamesrisberg/machud/releases/download/v0.6.1/MacHUD-0.6.1.zip",
+      "sha256": "a1a14c4908e61597c873d87f73d747da94d81b62dbb48be9e235c83a892d7169",
+      "size": 28594032,
+      "publishedAt": "2026-12-07T14:03:19Z",
       "icon": "https://jamesrisberg.github.io/machud/icons/machud.png",
       "homepage": "https://github.com/jamesrisberg/machud",
       "bundled": false

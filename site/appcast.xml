@@ -4,41 +4,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>MacHUD</title>
         <item>
-            <title>0.6.0</title>
-            <pubDate>Thu, 03 Dec 2026 16:08:26 -0500</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>401</sparkle:version>
-            <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+            <title>0.6.1</title>
+            <pubDate>Mon, 07 Dec 2026 09:01:51 -0500</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.1</sparkle:fullReleaseNotesLink>
+            <sparkle:version>404</sparkle:version>
+            <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Added
-- Choose **Check for Updates…** in the MacHUD menu to get new releases through Sparkle.
-  If you use 0.5.2 or earlier, download this release from the MacHUD site once.
-- Get a macOS notification when a new stable SpeakFree release is available to review for
-  MacHUD's dictation engine. Enable the daily check with `scripts/speakfree-updates.py install`.
-- Choose **Top center, floating** or **Inside the notch** under Settings → MacHUD → Layout →
-  Desktop agent orb. In notch mode the idle orb slides out when you point at the notch or
-  start a voice interaction. Displays without a notch use the floating position.
-- Drop an audio file onto the floating agent orb to transcribe it locally with the installed
-  speech model and copy the transcript to your clipboard. Long recordings are handled in
-  chunks; the orb shows when transcription finishes or fails. Also available through
-  `machud voice transcribe path=/absolute/path/to/audio.m4a`.
-
-### Changed
-- Connecting or disconnecting a monitor leaves your windows alone by default. Enable
-  **Ask to reapply loadout when displays change** in Settings → MacHUD → Layout to receive
-  a popup; windows move only after you choose **Reapply Loadout**. Leaving them as they are
-  is the default response. The dock and widgets still adapt to the connected displays.
-
-### Fixed
-- The dictation waveform now lines up with both edges of the camera notch on Retina displays.
-- Shift-drag placement zones recover onto the desktop you are using.
-- Loadout transfers return windows from the staging monitor and verify that they reached the requested display.
+            <description sparkle:format="markdown"><![CDATA[### Fixed
+- If the microphone goes silent during dictation, the orb warns you while the recording is
+  still open. MacHUD keeps trying to reconnect and clears the warning when sound returns.
 ]]></description>
-            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.0/MacHUD-0.6.0.zip" length="28592689" type="application/octet-stream" sparkle:edSignature="OMzh6wBzgCn7f5oyn7Kbd7GGLr+LTqLhS7lQ2sQSD90ncO99jLnvUY2q97VISWbLn9oqnOAZESFvJgYXu81LBg=="></enclosure>
+            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.1/MacHUD-0.6.1.zip" length="28594032" type="application/octet-stream" sparkle:edSignature="CVc2s0AnTr3mGh4XIV4LpbwOE/y48TiQ/kEVqfGpzwflKNsnCaJHxkUWtobhVvFUR8KFUMMTmZ8ZZkh3/D7yDg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: oV9E+ff28ArOu7SS7B/j8DZ7HAz0FhBNd/7sgMnvDx9vJHTglLW+rolOkpb1vW1hrbKK08eMqg/73nuSPxMjDw==
-length: 2955
+edSignature: ktNQ6cjzzEfM441n4j0ISWPk3/Vjoz6JbgrQEZn0xMhZG+D6yu2zwts+Y985huIRcBZ8wuSrZ3UIMKTsp+g8AA==
+length: 1522
 -->
