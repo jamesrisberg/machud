@@ -6,6 +6,8 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-07
+
 ### Fixed
 - If the microphone goes silent during dictation, the orb warns you while the recording is
   still open. MacHUD keeps trying to reconnect and clears the warning when sound returns.
