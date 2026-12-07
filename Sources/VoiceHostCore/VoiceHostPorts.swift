@@ -14,6 +14,8 @@ enum DictationUpdate: Equatable {
     case retargeted(DictationDestination)
     /// Microphone level, 0...1.
     case level(Double)
+    /// The recorder stopped receiving usable input, or the signal returned.
+    case audioStalled, audioRecovered
     /// Live-preview text; empty clears it.
     case partial(String)
     /// Capture ended; the take is being transcribed.

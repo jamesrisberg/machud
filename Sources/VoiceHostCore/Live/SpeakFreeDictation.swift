@@ -125,6 +125,10 @@ final class SpeakFreeDictation: DictationDriving {
             update = .retargeted(destination)
         case .inputLevel(let level):
             update = .level(Double(level))
+        case .audioStalled:
+            update = .audioStalled
+        case .audioRecovered:
+            update = .audioRecovered
         case .partialText(let text):
             update = .partial(text)
         case .partialTextCleared:

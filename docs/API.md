@@ -1210,6 +1210,9 @@ brain's current session when its runtime drives one other apps show too (BrainKi
 one (`sessions providers`); the reply card then offers "Open in <app>". `phase` is `{"name": …}`, one of `idle`, `listening`, `transcribing`,
 `working`, `awaitingApproval`, `speaking`, `failed`, `notice`, plus `"mode": "dictation"|"agent"` for
 `listening` and `transcribing` and `"message"` for `failed` or `notice` (a brief informational confirmation).
+While recording, `microphoneProblem` appears in the state and under the orb if usable audio
+stops arriving. While the take stays open with no working input, the recorder keeps retrying
+after its initial attempts. The warning clears when input recovers or capture ends.
 `card` is `{prompt, reply,
 progress[], approval?: {id, summary, detail}, spokenUpTo?}`: while the reply is spoken the card shows
 it only up to `spokenUpTo` (`Character`s of `reply`, the end of the part being said), so the text

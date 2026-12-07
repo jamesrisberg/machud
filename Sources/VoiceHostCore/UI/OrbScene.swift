@@ -121,6 +121,11 @@ struct OrbSceneTracker {
         }
         var scene = Self.map(phase, muted: state.muted, gesturePending: state.gesturePending)
         scene.errorMessage = errorMessage
+        if case .listening = phase, let problem = state.microphoneProblem {
+            scene.errorMessage = problem
+            scene.accessibilityStatus = problem
+            scene.tint = .failed
+        }
         scene.muted = state.muted
         if state.hiddenForFullScreen {
             scene.hidden = true

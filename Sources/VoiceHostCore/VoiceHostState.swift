@@ -6,6 +6,8 @@ public struct VoiceHostState: Codable, Equatable, Sendable {
     public var phase: VoicePhase
     /// Microphone level while listening, 0...1, for the waveform and the orb's pulse.
     public var inputLevel: Double
+    /// Shown while the recorder is waiting for usable microphone audio during a take.
+    public var microphoneProblem: String?
     /// Words heard so far in the current take.
     public var partialTranscript: String
     /// The reply card: present from the first agent turn until dismissed.

@@ -105,6 +105,34 @@ final class VoiceHostControllerTests: XCTestCase {
         XCTAssertTrue(brain.submitted.isEmpty)
     }
 
+    func testMicrophoneWarningFollowsOnlyTheRecordingTake() {
+        let controller = makeController()
+        keys.send(.begin(.primary))
+        let id = dictation.takeID
+        dictation.onUpdate?(id, .audioStalled)
+        var tracker = OrbSceneTracker()
+        let now = Date()
+        tracker.ingest(controller.state, now: now)
+        let scene = tracker.scene(now: now.addingTimeInterval(60))
+        XCTAssertEqual(scene.errorMessage, VoiceHostController.microphoneSilent)
+        XCTAssertEqual(scene.accessibilityStatus, scene.errorMessage)
+        XCTAssertEqual(controller.state.phase, .listening(.dictation))
+        XCTAssertTrue(dictation.isCapturing)
+
+        dictation.onUpdate?(UUID(), .audioRecovered)
+        XCTAssertNotNil(controller.state.microphoneProblem)
+        dictation.onUpdate?(id, .audioRecovered)
+        tracker.ingest(controller.state, now: now)
+        XCTAssertNil(tracker.scene(now: now).errorMessage)
+
+        dictation.onUpdate?(id, .audioStalled)
+        keys.send(.end)
+        XCTAssertNil(controller.state.microphoneProblem)
+        keys.send(.begin(.primary))
+        dictation.onUpdate?(id, .audioStalled)
+        XCTAssertNil(controller.state.microphoneProblem)
+    }
+
     func testAlternateGestureSendsTheTakeToTheAgent() async {
         let controller = makeController()
         keys.send(.begin(.primary))

@@ -102,6 +102,7 @@ public final class VoiceHostController: VoiceHostActing {
     static let takeRecording = "A take is recording"
     static let noSpeech = "Speech is not available"
     static let nothingHeard = "Didn't hear anything"
+    static let microphoneSilent = "The microphone is silent. Check Sound → Input."
     static let wakeUnavailable = "The wake word needs the microphone, which this voice host does not use."
     static let nothingToSend = "There is nothing to send"
     /// How long a pinned card stays after the pointer leaves it.
@@ -951,6 +952,11 @@ public final class VoiceHostController: VoiceHostActing {
                 if cancelNotice != nil { fail(Self.nothingHeard) }
             case nil: break
             }
+        case .audioStalled, .audioRecovered:
+            guard isCurrent else { return }
+            let stalled = update == .audioStalled
+            state.microphoneProblem = stalled ? Self.microphoneSilent : nil
+            log(stalled ? "microphone stalled during capture" : "microphone audio resumed")
         case .partial(let text):
             guard isCurrent else { return }
             state.partialTranscript = text
@@ -965,6 +971,7 @@ public final class VoiceHostController: VoiceHostActing {
             var next = state
             next.phase = .transcribing(current.mode)
             next.inputLevel = 0
+            next.microphoneProblem = nil
             state = next
             refreshWake()
         case .finished(let text, let destination, let transcript):
@@ -1078,6 +1085,7 @@ public final class VoiceHostController: VoiceHostActing {
         var next = state
         next.phase = phase
         next.inputLevel = 0
+        next.microphoneProblem = nil
         next.partialTranscript = ""
         state = next
     }
