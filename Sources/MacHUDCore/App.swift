@@ -383,12 +383,21 @@ extension AppDelegate {
     }
 
     /// The search bar (`search.bar.show(query:)`, `search.bar.hide()`) and the `search` verb;
-    /// its loadout rows apply and preview through the loadout menu, and a tap of the wheel's
-    /// hotkey opens it.
+    /// its loadout rows apply and preview through the loadout menu. A tap of the wheel's hotkey
+    /// opens it, and `hotkeys.search` (re-registered when the config changes) toggles it.
     fileprivate func installSearch(_ menu: LoadoutMenu) {
         search = SearchServices(store: store, menu: menu, externals: externals)
         search.registerControl(control)
         menu.onTap = { [weak search] in search?.bar.show() }
+        guard !Env.noHotkeys else { return }
+        search.registerHotkey(store.hotkeys.search)
+        let previous = store.onChange
+        store.onChange = { [weak store, weak search] in
+            previous?()
+            MainActor.assumeIsolated {
+                if let store { search?.registerHotkey(store.hotkeys.search) }
+            }
+        }
     }
 
     /// The app catalog, the installer (`catalog`, `apps install`) and the Apps tab.

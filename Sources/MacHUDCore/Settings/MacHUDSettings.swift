@@ -41,6 +41,8 @@ final class MacHUDSettings {
         .init(key: "hotkeys.dock", title: "Tool dock", type: .string,
               default: .string(HotKeyText.format(Hotkeys.defaults.dock)), group: "Hotkeys",
               help: "Shows or hides the tool dock, e.g. control+option+d; empty turns it off."),
+        .init(key: "hotkeys.search", title: "Search bar", type: .string, default: .string(""), group: "Hotkeys",
+              help: "Opens or closes the search bar, e.g. command+space (turn Spotlight's shortcut off first); empty leaves it to a tap of the radial menu's key."),
         .init(key: "menuBar.enabled", title: "Hide menu bar items", type: .bool, default: .bool(false), group: "Menu Bar",
               help: "Adds a separator and an expander to the menu bar; ⌘-drag items left of the separator to hide them."),
         .init(key: "menuBar.autoCollapseSeconds", title: "Auto-collapse after (seconds)", type: .int,
@@ -70,7 +72,7 @@ final class MacHUDSettings {
     func apply(_ raw: [String: String]) throws {
         let parsed: [String: HUDSettingValue]
         do { parsed = try Self.schema.validate(raw) } catch { throw HUDControlError.invalid("\(error)") }
-        for key in ["hotkeys.loadoutMenu", "hotkeys.dock"] {
+        for key in ["hotkeys.loadoutMenu", "hotkeys.dock", "hotkeys.search"] {
             if case .string(let text)? = parsed[key], let problem = HotKeyText.problem(text) {
                 throw HUDControlError.invalid("\(key): \(problem)")
             }
@@ -88,6 +90,7 @@ final class MacHUDSettings {
          "agentOrbPosition": config.agentOrbPosition.rawValue,
          "hotkeys.loadoutMenu": HotKeyText.format((config.hotkeys ?? .defaults).loadoutMenu),
          "hotkeys.dock": HotKeyText.format((config.hotkeys ?? .defaults).dock),
+         "hotkeys.search": HotKeyText.format((config.hotkeys ?? .defaults).search),
          "hotkeys.tapMilliseconds": Int(((config.hotkeys ?? .defaults).tapThreshold * 1000).rounded()),
          "menuBar.enabled": (config.menuBar ?? MenuBarConfig()).isEnabled,
          "menuBar.autoCollapseSeconds": Int((config.menuBar ?? MenuBarConfig()).autoCollapse),
@@ -122,6 +125,10 @@ final class MacHUDSettings {
         if case .string(let text)? = values["hotkeys.dock"] {
             c.hotkeys = c.hotkeys ?? .defaults
             c.hotkeys?.dock = HotKeyText.parse(text)
+        }
+        if case .string(let text)? = values["hotkeys.search"] {
+            c.hotkeys = c.hotkeys ?? .defaults
+            c.hotkeys?.search = HotKeyText.parse(text)
         }
         if case .int(let ms)? = values["hotkeys.tapMilliseconds"] {
             c.hotkeys = c.hotkeys ?? .defaults

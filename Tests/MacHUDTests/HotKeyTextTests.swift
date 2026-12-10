@@ -1,7 +1,7 @@
 import XCTest
 @testable import MacHUDCore
 
-/// The hotkey settings fields (`hotkeys.loadoutMenu`, `hotkeys.dock`) as text.
+/// The hotkey settings fields (`hotkeys.loadoutMenu`, `hotkeys.dock`, `hotkeys.search`) as text.
 final class HotKeyTextTests: XCTestCase {
     func testFormatsModifiersAndKey() {
         XCTAssertEqual(HotKeyText.format(HotKey(key: "space", modifiers: ["control", "option"])), "control+option+space")
@@ -35,6 +35,20 @@ final class HotKeyTextTests: XCTestCase {
         let updated = MacHUDSettings.applying(parsed, to: defaults)
         XCTAssertEqual(updated.hotkeys?.loadoutMenu, HotKey(key: "space", modifiers: ["command", "shift"]))
         XCTAssertNil(updated.hotkeys?.dock, "empty turns the hotkey off")
+    }
+
+    /// The search bar's hotkey: off by default, set and cleared through the schema, leaving the
+    /// other hotkeys as they were.
+    @MainActor
+    func testTheSearchHotkeyRoundTripsThroughTheSettingsSchema() throws {
+        let defaults = Config.defaults
+        XCTAssertEqual(MacHUDSettings.values(config: defaults, enabled: true, orbsHidden: false)["hotkeys.search"] as? String, "")
+        let set = MacHUDSettings.applying(try MacHUDSettings.schema.validate(["hotkeys.search": "command+space"]), to: defaults)
+        XCTAssertEqual(set.hotkeys?.search, HotKey(key: "space", modifiers: ["command"]))
+        XCTAssertEqual(set.hotkeys?.loadoutMenu, Hotkeys.defaults.loadoutMenu)
+        XCTAssertEqual(MacHUDSettings.values(config: set, enabled: true, orbsHidden: false)["hotkeys.search"] as? String, "command+space")
+        let cleared = MacHUDSettings.applying(try MacHUDSettings.schema.validate(["hotkeys.search": ""]), to: set)
+        XCTAssertNil(cleared.hotkeys?.search, "empty turns it off")
     }
 
     /// The radial menu's tap time: 200 ms by default, kept within 50 to 1000, beside the hotkey

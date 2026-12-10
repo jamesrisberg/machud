@@ -220,6 +220,9 @@ struct Hotkeys: Codable, Equatable {
     /// Reveal the desktop widgets; press again or Esc lowers them. Absent means ⌃⌥W; an
     /// empty `key` turns it off.
     var widgets: HotKey? = nil
+    /// Open the search bar, or close it when it is open. Absent means off: a tap of
+    /// `loadoutMenu` still opens it.
+    var search: HotKey? = nil
     /// `loadoutMenu` released within this many milliseconds is a tap, not a hold: the wheel does
     /// not show. Absent means 200; kept within 50...1000.
     var tapMilliseconds: Int? = nil

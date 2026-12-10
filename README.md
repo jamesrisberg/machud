@@ -27,7 +27,8 @@ apps that make up the rest of the HUD:
 - **Tool dock**: a Dock-like strip of the sibling apps (**⌃⌥D**, or hold **⌃⌥Space**).
 - **Search bar**: an Alfred-style bar that launches apps (of similar matches, the one you launch
   most first), opens files Spotlight finds, applies or previews loadouts by name and inserts
-  Stash's snippets, all from the keyboard. A quick tap of **⌃⌥Space** opens it, as does `machud search show`
+  Stash's snippets, all from the keyboard. A quick tap of **⌃⌥Space** opens it, as does its own
+  hotkey when you set one (`hotkeys.search`, e.g. ⌘Space) or `machud search show`
   ([docs/API.md#search-bar](docs/API.md#search-bar)).
 - **Widgets**: glass tiles on the desktop that any sibling can serve (widgetHUD's clock and weather,
   calHUD's calendar, serversHUD's running dev servers, Stash's latest clips), placed on a grid, under your windows until **⌃⌥W** raises them.
@@ -86,6 +87,7 @@ permissions request=1` shows every missing prompt (Accessibility and Automation)
 | Shift while dragging a window | Snap it into the region under the cursor |
 | Tab / Esc mid-drag | Next layout / cancel the snap |
 | ⌃⌥Space (hold) | Radial wheel, in the middle of the screen with the pointer moved to its centre: four petals, Apply Loadout (up), Capture (right: this screen, or draw a new layout), Park (down: park the front window / restore parked) and, when an app serves widgets, Widgets (left: reveal / edit). Moving onto a petal unfolds what lies beyond it: Apply Loadout your loadouts, a loadout its Preview / Apply / Clear + Apply, just beside it on stems. Your loadouts fan out above Apply Loadout, between Widgets and Capture, five to a row (more go on rows further out), so Capture, Park and Widgets stay in reach. Let go on an action to do it; anywhere else, or Esc, cancels; back in the centre starts over. Digits pick among the petals showing, **P** previews the highlighted loadout. Holding it is also the **HUD summon**: the tool dock (even when it is off or auto-hidden, on the wheel's display) and the desktop widgets come up with the wheel, over its dimmed backdrop. Let go on an action and they go back as they were once it is done; let go on nothing and they stay up for you to use, until Esc, a click away from them, or the hotkey again. Your tool dock and widget settings never change. A quick tap (under 200 ms, a setting) opens the search bar instead. The hotkey is a setting |
+| `hotkeys.search` (off unless set, e.g. ⌘Space) | Open / close the search bar. For ⌘Space, first turn off Spotlight's shortcut in System Settings → Keyboard → Keyboard Shortcuts → Spotlight |
 | ⌃⌥D | Show / hide the tool dock (a dock on screen is turned off, even one the wheel brought up) |
 | ⌃⌥W | Raise the desktop widgets above your windows; again or Esc lowers them |
 | ⌃⌥B | Collapse / expand the menu bar (when menu bar management is on) |

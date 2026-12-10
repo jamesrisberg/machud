@@ -56,6 +56,22 @@ final class SearchServices {
         control.registerControl(server)
     }
 
+    /// The search bar's own hotkey (`hotkeys.search`): opens the bar, or closes it when open.
+    /// Re-registers only when the keys changed, so calling it on every config change is cheap.
+    func registerHotkey(_ hotkey: HotKey?) {
+        if let registered, registered.keys == hotkey { return }
+        if let id = registered?.id { HotKeyCenter.shared.unregister(id) }
+        let id = hotkey.flatMap { HotKeyCenter.shared.register($0, onPress: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let bar = self?.bar else { return }
+                if bar.isVisible { bar.hide() } else { bar.show() }
+            }
+        }) }
+        registered = (hotkey, id)
+    }
+
+    private var registered: (keys: HotKey?, id: UInt32?)?
+
     /// The bar's engine and the `search` verb's: the same sources, but each with a Stash client
     /// of its own, so a query from one never replaces the other's request queued behind a
     /// slow Stash.
