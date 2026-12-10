@@ -4,21 +4,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>MacHUD</title>
         <item>
-            <title>0.6.1</title>
-            <pubDate>Mon, 07 Dec 2026 09:01:51 -0500</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.1</sparkle:fullReleaseNotesLink>
-            <sparkle:version>404</sparkle:version>
-            <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
+            <title>0.6.2</title>
+            <pubDate>Wed, 09 Dec 2026 23:46:48 -0500</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.2</sparkle:fullReleaseNotesLink>
+            <sparkle:version>408</sparkle:version>
+            <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Fixed
-- If the microphone goes silent during dictation, the orb warns you while the recording is
-  still open. MacHUD keeps trying to reconnect and clears the warning when sound returns.
+            <description sparkle:format="markdown"><![CDATA[### Added
+- Give the search bar its own shortcut, such as ⌘Space, under Hotkeys in MacHUD's settings (or
+  `machud settings set hotkeys.search=command+space`). Press it again to close the bar. Turn
+  Spotlight's ⌘Space shortcut off first.
 ]]></description>
-            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.1/MacHUD-0.6.1.zip" length="28594032" type="application/octet-stream" sparkle:edSignature="CVc2s0AnTr3mGh4XIV4LpbwOE/y48TiQ/kEVqfGpzwflKNsnCaJHxkUWtobhVvFUR8KFUMMTmZ8ZZkh3/D7yDg=="></enclosure>
+            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.2/MacHUD-0.6.2.zip" length="28595818" type="application/octet-stream" sparkle:edSignature="MCTPeOziD+IVlXZAfR8aGqLmKxuYFG6WWTrZoc8AqcOnX7/aCVffi38yR0Ghy1n6nZYBUQHiKjm5CcOoFknPDQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: ktNQ6cjzzEfM441n4j0ISWPk3/Vjoz6JbgrQEZn0xMhZG+D6yu2zwts+Y985huIRcBZ8wuSrZ3UIMKTsp+g8AA==
-length: 1522
+edSignature: JYGSrpojgbvXROb3cYRNiJIAm0QI7MZ2eEc0F2VCN4Eo0bbttU0EYfsAyDFvYZXFomEyZKG3ABFUqEqzJiE8Dg==
+length: 1574
 -->
