@@ -6,6 +6,8 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09
+
 ### Added
 - Give the search bar its own shortcut, such as ⌘Space, under Hotkeys in MacHUD's settings (or
   `machud settings set hotkeys.search=command+space`). Press it again to close the bar. Turn
