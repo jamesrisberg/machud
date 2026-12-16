@@ -98,8 +98,14 @@ $ machud park conceal edge=right
 $ machud panels
 {"ok":true,"panels":[{"id":"JER.wormhole/portal","mode":"parked","frame":{"h":434,"w":692,"x":1728,"y":271}}]}
 
-$ machud settings-window show activate=0
-{"ok":true,"visible":true,"tabs":[{"id":"machud","status":"ready","schema":"socket","keys":["enabled","trigger","gap","browser","orbsHidden"]},{"id":"xyz.machud.sift","status":"ready","schema":"bundle","keys":["defaultFolder","collisionPolicy","showHidden","rulesAutoApply"]},{"id":"JER.wormhole","status":"ready","schema":"none","keys":["activeSet","hotkey","sets"]}]}
+$ machud settings-window show tab=general activate=0
+{"ok":true,"visible":true,"selected":"machud","tabs":[{"id":"machud","status":"ready","schema":"socket","keys":["enabled","trigger","gap","browser","orbsHidden"]},{"id":"xyz.machud.sift","status":"ready","schema":"bundle","keys":["defaultFolder","collisionPolicy","showHidden","rulesAutoApply"]},{"id":"JER.wormhole","status":"ready","schema":"none","keys":["activeSet","hotkey","sets"]}]}
+
+$ machud settings-window show tab=shortcuts activate=0
+{"ok":true,"visible":true,"selected":"shortcuts",...}
+
+$ machud settings-window show tab=search activate=0
+{"ok":true,"visible":true,"selected":"search",...}
 
 $ machud settings get key=trigger
 {"ok":true,"value":"shift"}

@@ -209,7 +209,12 @@ final class SettingsWindowModel: ObservableObject {
     /// Navigates to the hit's page and highlights/scrolls to its setting or command.
     func selectSearchHit(_ hit: SettingsSearchItem) {
         selection = hit.pageID
-        if let targetKey = hit.targetKey {
+        if hit.pageID == ShortcutsTabModel.tabID {
+            highlightedSetting = nil
+            shortcuts?.filterText = ""
+            shortcuts?.highlightedID = hit.targetKey
+            shortcuts?.reload()
+        } else if let targetKey = hit.targetKey {
             highlightedSetting = SettingsHighlight(pageID: hit.pageID, targetID: targetKey)
         } else {
             highlightedSetting = nil
@@ -246,7 +251,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// once every tab has loaded.
     func show(select: String? = nil, activate: Bool = true, completion: (() -> Void)? = nil) {
         refreshTabs()
-        model.shortcuts?.reload()
+        model.shortcuts?.refreshAndReload()
         model.searchTab?.reload()
         model.loadouts?.reload()
         onShow?()
@@ -390,8 +395,8 @@ struct SettingsWindowView: View {
                 model: tab,
                 isGeneral: tab.id == "machud",
                 highlightedTargetID: model.highlightedSetting?.pageID == tab.id ? model.highlightedSetting?.targetID : nil,
-                effectiveShortcut: { cmdID in
-                    model.shortcuts?.effectiveHotKey(appID: tab.id, commandID: cmdID)
+                shortcutEntry: { cmdID in
+                    model.shortcuts?.entry(id: "\(tab.id)/\(cmdID)")
                 },
                 onJumpToShortcut: { cmdID in
                     model.jumpToShortcut(appID: tab.id, commandID: cmdID)
@@ -703,17 +708,20 @@ struct SettingsTabView: View {
     @ObservedObject var model: SettingsTabModel
     var isGeneral: Bool = false
     var highlightedTargetID: String? = nil
-    var effectiveShortcut: ((String) -> HUDHotKey?)? = nil
+    var shortcutEntry: ((String) -> ShortcutEntry?)? = nil
     var onJumpToShortcut: ((String) -> Void)? = nil
     var onOpenShortcuts: (() -> Void)? = nil
 
     private var hasCommands: Bool { !isGeneral && !model.source.commands.isEmpty }
+    private var displayedForm: SettingsForm {
+        isGeneral ? model.form.filtering(excluding: MacHUDSettings.hiddenInGeneralUI) : model.form
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             pageHeader
             Divider().opacity(0.35)
-            if !hasCommands && model.form.sections.isEmpty {
+            if !hasCommands && displayedForm.sections.isEmpty {
                 Spacer()
                 Text(model.status == .loading ? "Loading…" : "\(model.source.title) has no settings.")
                     .foregroundStyle(.secondary)
@@ -725,8 +733,8 @@ struct SettingsTabView: View {
                         if hasCommands {
                             commandsSection
                         }
-                        ForEach(model.form.sections) { section in
-                            Section(section.title ?? (isGeneral ? "General" : model.source.title)) {
+                        ForEach(displayedForm.sections) { section in
+                            Section {
                                 ForEach(section.rows) { row in
                                     SettingsRowView(
                                         row: row,
@@ -734,6 +742,18 @@ struct SettingsTabView: View {
                                         isHighlighted: highlightedTargetID == row.key
                                     ) { model.set(row, $0) }
                                         .id(row.key)
+                                }
+                            } header: {
+                                if isGeneral && section.title == "Hotkeys", let onOpenShortcuts {
+                                    HStack {
+                                        Text("Hotkeys")
+                                        Spacer()
+                                        Button("Manage in Shortcuts") { onOpenShortcuts() }
+                                            .buttonStyle(.link)
+                                            .font(.caption)
+                                    }
+                                } else {
+                                    Text(section.title ?? (isGeneral ? "General" : model.source.title))
                                 }
                             }
                         }
@@ -852,7 +872,10 @@ struct SettingsTabView: View {
         Section {
             ForEach(model.source.commands, id: \.id) { command in
                 let isHighlighted = highlightedTargetID == "command:\(command.id)"
-                let shortcut = effectiveShortcut?(command.id) ?? command.hotkey
+                let liveEntry = shortcutEntry?(command.id)
+                let shortcut: HUDHotKey? = liveEntry != nil ? liveEntry?.effectiveHotKey : command.hotkey
+                let isDisabled = liveEntry?.isDisabled ?? false
+                let hasClash = liveEntry?.clash != nil
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
@@ -876,7 +899,11 @@ struct SettingsTabView: View {
                     }
                     Spacer(minLength: 8)
                     if let shortcut {
-                        KeyCapBadge(hotKey: shortcut)
+                        KeyCapBadge(hotKey: shortcut, isClash: hasClash)
+                    } else if isDisabled {
+                        Text("Disabled")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } else {
                         Text("No shortcut")
                             .font(.caption)

@@ -68,11 +68,86 @@ final class SettingsRevampTests: XCTestCase {
         return [machud, scratch, stash]
     }
 
+    private func makeExternalApps() -> [ExternalApp] {
+        let stashManifest = HUDManifest(
+            id: "xyz.machud.stash",
+            name: "Stash",
+            socket: "stash",
+            panels: [
+                HUDManifest.Panel(id: "main", title: "Stash", symbol: "doc.on.clipboard",
+                                  verbs: ["show", "hide", "toggle", "wheel", "clear"], kind: .hover),
+            ],
+            iconName: "doc.on.clipboard",
+            commands: [
+                HUDCommand(id: "toggle", title: "Show Stash", help: "Opens or closes the clipboard shelf.",
+                           panel: "main", hotkey: HUDHotKey(key: "v", modifiers: ["control", "option"])),
+                HUDCommand(id: "quick-draw", title: "Quick Draw", help: "Hold to open the image wheel.",
+                           action: "wheel", hotkey: HUDHotKey(key: "g", modifiers: ["control", "option"]),
+                           trigger: .hold, palette: false, keywords: ["images", "wheel"]),
+                HUDCommand(id: "clear-history", title: "Clear Clipboard History", help: "Removes all saved clips.",
+                           action: "clear", confirm: true, keywords: ["wipe", "delete"]),
+            ]
+        )
+        let scratchManifest = HUDManifest(
+            id: "xyz.machud.scratch",
+            name: "Scratch",
+            socket: "scratch",
+            panels: [
+                HUDManifest.Panel(id: "main", title: "Scratch", symbol: "note.text",
+                                  verbs: ["show", "hide", "toggle", "new"], kind: .hover),
+            ],
+            iconName: "note.text",
+            commands: [
+                HUDCommand(id: "toggle", title: "Show Scratch", panel: "main",
+                           hotkey: HUDHotKey(key: "n", modifiers: ["control", "option"])),
+                HUDCommand(id: "new-pad", title: "New Scratch pad", help: "Creates a new scratch pad.",
+                           action: "new", input: .init(arg: "title", placeholder: "Pad title"), keywords: ["note"]),
+            ]
+        )
+        return [
+            ExternalApp(manifest: scratchManifest, bundleURL: URL(fileURLWithPath: "/Applications/Scratch.app")),
+            ExternalApp(manifest: stashManifest, bundleURL: URL(fileURLWithPath: "/Applications/Stash.app")),
+        ]
+    }
+
+    private func makeLiveRegistry(
+        configBox: Box<Config>,
+        servesWidgets: Bool = false,
+        systemShortcuts: [HUDHotKey: String] = [:]
+    ) -> ShortcutRegistry {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("machud-settings-p2-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let supervisor = AppSupervisor(workspace: FakeWorkspace(), schedule: { _, _ in })
+        let hostPublisher = MenuHostPublisher(url: dir.appendingPathComponent("host.json"))
+        var nextID: UInt32 = 1
+        let registrar = ShortcutRegistrar(
+            register: { _, _, _ in defer { nextID += 1 }; return nextID },
+            unregister: { _ in }
+        )
+        let apps = makeExternalApps()
+        let registry = ShortcutRegistry(
+            supervisor: supervisor,
+            hostPublisher: hostPublisher,
+            registrar: registrar,
+            apps: { apps },
+            config: { configBox.value },
+            saveConfig: { configBox.value = $0 },
+            servesWidgets: { servesWidgets },
+            systemShortcuts: { systemShortcuts },
+            yieldActivation: { _ in },
+            schedule: { _, _ in }
+        )
+        registry.startHosting()
+        return registry
+    }
+
     // MARK: - Cross-App Settings Search
 
     func testSearchIndexesStaticManifestSchemasWithoutLaunchingApps() {
         let sources = makeSources()
-        // Stash has isRunning: false, yet its static bundleSchema is indexed.
         let index = SettingsSearchIndex.build(
             sources: sources,
             hasLoadouts: true,
@@ -80,8 +155,7 @@ final class SettingsRevampTests: XCTestCase {
             hasApps: true
         )
 
-        let empty = index.search("   ")
-        XCTAssertTrue(empty.isEmpty)
+        XCTAssertTrue(index.search("   ").isEmpty)
 
         // Exact/prefix setting match on stopped app
         let historyHits = index.search("History limit")
@@ -105,6 +179,11 @@ final class SettingsRevampTests: XCTestCase {
         XCTAssertEqual(iconHits.first?.pageTitle, "General")
         XCTAssertEqual(iconHits.first?.targetKey, "toolDock.iconSize")
 
+        // Hidden General hotkey rows redirect to Shortcuts page
+        let searchHotkeyHits = index.search("hotkeys.search")
+        XCTAssertEqual(searchHotkeyHits.first?.pageID, ShortcutsTabModel.tabID)
+        XCTAssertEqual(searchHotkeyHits.first?.targetKey, ShortcutRegistry.MacHUDID.search)
+
         // Command match via keyword
         let quickDrawHits = index.search("quick draw")
         XCTAssertEqual(quickDrawHits.first?.pageID, "xyz.machud.stash")
@@ -114,6 +193,126 @@ final class SettingsRevampTests: XCTestCase {
         // Voice static entry match
         let wakeHits = index.search("wake word")
         XCTAssertTrue(wakeHits.contains { $0.pageID == VoiceSettingsModel.voiceTabID })
+    }
+
+    // MARK: - General UI hides 3 legacy hotkey fields while keeping schema intact
+
+    func testGeneralUIHidesLegacyHotkeyTextFieldsWhileKeepingSchemaAndTapTime() {
+        // Socket schema keeps all keys intact.
+        for key in MacHUDSettings.hiddenInGeneralUI {
+            XCTAssertNotNil(MacHUDSettings.schema.field(key), "\(key) must remain in MacHUDSettings.schema")
+        }
+        let values = MacHUDSettings.values(config: .defaults, enabled: true, orbsHidden: false)
+        let fullForm = SettingsForm.build(schema: MacHUDSettings.schema, values: values)
+        let generalForm = fullForm.filtering(excluding: MacHUDSettings.hiddenInGeneralUI)
+
+        XCTAssertNil(generalForm.row("hotkeys.loadoutMenu"))
+        XCTAssertNil(generalForm.row("hotkeys.dock"))
+        XCTAssertNil(generalForm.row("hotkeys.search"))
+        XCTAssertNotNil(generalForm.row("hotkeys.tapMilliseconds"), "tap threshold stays visible in General")
+    }
+
+    // MARK: - Clash validation on settings set hotkeys.*
+
+    func testMacHUDSettingsApplyRefusesFamilyAndSystemClashesAllOrNothing() throws {
+        let spotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
+        let configBox = Box(Config.defaults)
+        let registry = makeLiveRegistry(configBox: configBox, systemShortcuts: [spotlight: "Spotlight"])
+
+        let applied = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate(["hotkeys.search": "control+option+v", "gap": "12"]),
+            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+        )
+        XCTAssertNotNil(applied, "Clashing with Stash's ⌃⌥V must be refused")
+
+        let sysProblem = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate(["hotkeys.search": "command+space"]),
+            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+        )
+        XCTAssertNotNil(sysProblem, "Clashing with Spotlight ⌘Space must be refused")
+
+        let batchDup = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate([
+                "hotkeys.dock": "control+option+x",
+                "hotkeys.search": "control+option+x",
+            ]),
+            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+        )
+        XCTAssertNotNil(batchDup, "Two keys set to the same chord in one request must be refused")
+
+        let okProblem = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate(["hotkeys.dock": "control+option+k", "hotkeys.search": ""]),
+            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+        )
+        XCTAssertNil(okProblem, "Non-clashing chord and empty clear must be accepted")
+
+        // Atomic swap within one batch: dock currently ⌃⌥D, swapping dock->⌃⌥K and search->⌃⌥D succeeds.
+        let swapProblem = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate([
+                "hotkeys.dock": "control+option+k",
+                "hotkeys.search": "control+option+d",
+            ]),
+            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+        )
+        XCTAssertNil(swapProblem, "Reusing a chord vacated in the same settings set batch is valid")
+    }
+
+    // MARK: - Live ShortcutRegistry <-> ShortcutsTabModel integration
+
+    func testLiveShortcutsDataSourceWiresMutationsClashesResetDisableAndInactiveStatus() throws {
+        let spotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
+        let configBox = Box(Config.defaults)
+        let registry = makeLiveRegistry(configBox: configBox, servesWidgets: false, systemShortcuts: [spotlight: "Spotlight"])
+        let ds = LiveShortcutsDataSource(registry: registry, symbols: { [
+            "xyz.machud.stash": "doc.on.clipboard",
+            "xyz.machud.scratch": "note.text",
+        ] })
+        let model = ShortcutsTabModel(dataSource: ds)
+        model.reload()
+
+        // Groups: MacHUD first, then Scratch and Stash
+        XCTAssertEqual(model.groups.map(\.id), ["machud", "xyz.machud.scratch", "xyz.machud.stash"])
+
+        // Inactive MacHUD defaults (widgets with servesWidgets=false, menuBar with enabled=false)
+        let widgetsEntry = try XCTUnwrap(model.entry(id: ShortcutRegistry.MacHUDID.widgets))
+        XCTAssertTrue(widgetsEntry.isInactiveMacHUDDefault)
+        XCTAssertNotNil(widgetsEntry.inactiveReason)
+        let menuBarEntry = try XCTUnwrap(model.entry(id: ShortcutRegistry.MacHUDID.menuBar))
+        XCTAssertTrue(menuBarEntry.isInactiveMacHUDDefault)
+        XCTAssertNotNil(menuBarEntry.inactiveReason)
+
+        // Family clash refused (Scratch toggle -> Stash toggle's ⌃⌥V)
+        model.assign(HUDHotKey(key: "v", modifiers: ["control", "option"]), to: "xyz.machud.scratch/toggle")
+        XCTAssertNotNil(model.lastError)
+        XCTAssertNil(configBox.value.shortcuts?["xyz.machud.scratch/toggle"])
+
+        // System clash refused (Search -> Spotlight ⌘Space)
+        model.assign(spotlight, to: ShortcutRegistry.MacHUDID.search)
+        XCTAssertNotNil(model.lastError)
+        XCTAssertNil(configBox.value.hotkeys?.search)
+
+        // Valid custom override persists to config.shortcuts & updates model
+        model.assign(HUDHotKey(key: "k", modifiers: ["control", "option"]), to: "xyz.machud.scratch/toggle")
+        XCTAssertNil(model.lastError)
+        XCTAssertEqual(configBox.value.shortcuts?["xyz.machud.scratch/toggle"], HUDHotKey(key: "k", modifiers: ["control", "option"]))
+        XCTAssertEqual(model.effectiveHotKey(appID: "xyz.machud.scratch", commandID: "toggle"),
+                       HUDHotKey(key: "k", modifiers: ["control", "option"]))
+
+        // Disable stores HUDHotKey.none and effectiveHotKey becomes nil (never falls back to default)
+        model.disable("xyz.machud.scratch/toggle")
+        XCTAssertNil(model.lastError)
+        XCTAssertEqual(configBox.value.shortcuts?["xyz.machud.scratch/toggle"], HUDHotKey.none)
+        let disabled = try XCTUnwrap(model.entry(id: "xyz.machud.scratch/toggle"))
+        XCTAssertTrue(disabled.isDisabled)
+        XCTAssertNil(disabled.effectiveHotKey)
+
+        // Reset clears override and restores default ⌃⌥N
+        model.reset("xyz.machud.scratch/toggle")
+        XCTAssertNil(model.lastError)
+        XCTAssertNil(configBox.value.shortcuts?["xyz.machud.scratch/toggle"])
+        let restored = try XCTUnwrap(model.entry(id: "xyz.machud.scratch/toggle"))
+        XCTAssertEqual(restored.effectiveHotKey, HUDHotKey(key: "n", modifiers: ["control", "option"]))
+        XCTAssertFalse(restored.isOverridden)
     }
 
     // MARK: - Sidebar Navigation & Routing
@@ -151,88 +350,6 @@ final class SettingsRevampTests: XCTestCase {
         XCTAssertEqual(controller.model.shortcuts?.highlightedID, "xyz.machud.stash/quick-draw")
     }
 
-    // MARK: - ShortcutsDataSource & Clash Prevention
-
-    func testStaticShortcutsDataSourceListsOverridesResetsAndRefusesClashes() throws {
-        let sources = makeSources()
-        var config = Config.defaults
-        config.hotkeys?.search = HUDHotKey(key: "space", modifiers: ["command"])
-        let ds = StaticShortcutsDataSource(
-            config: { config },
-            sources: { sources },
-            systemClash: { hk in
-                hk.canonical == HUDHotKey(key: "space", modifiers: ["command"]).canonical
-                    ? "Spotlight uses ⌘Space" : nil
-            }
-        )
-
-        let entries = ds.entries()
-        // MacHUD entries + Scratch + Stash commands
-        XCTAssertTrue(entries.contains { $0.id == "machud/loadoutMenu" && $0.effectiveHotKey == Hotkeys.defaults.loadoutMenu })
-        XCTAssertTrue(entries.contains { $0.id == "machud/dock" && $0.effectiveHotKey == Hotkeys.defaults.dock })
-        XCTAssertTrue(entries.contains { $0.id == "xyz.machud.stash/quick-draw" && $0.trigger == .hold })
-        XCTAssertTrue(entries.contains { $0.id == "xyz.machud.stash/clear-history" && $0.confirm })
-        XCTAssertTrue(entries.contains { $0.id == "xyz.machud.scratch/new-pad" && $0.hasInput })
-
-        // System clash flagged on search bar ⌘Space
-        let searchEntry = try XCTUnwrap(entries.first { $0.id == "machud/search" })
-        XCTAssertEqual(searchEntry.clash, .system("Spotlight uses ⌘Space"))
-
-        // Refuses family clash (setting Scratch toggle to Stash toggle's ⌃⌥V)
-        XCTAssertThrowsError(try ds.setOverride(HUDHotKey(key: "v", modifiers: ["control", "option"]), for: "xyz.machud.scratch/toggle")) { error in
-            guard case ShortcutMutationError.clash(.family(let otherID, _, _)) = error else {
-                return XCTFail("Expected family clash, got \(error)")
-            }
-            XCTAssertEqual(otherID, "xyz.machud.stash/toggle")
-        }
-
-        // Refuses invalid hotkey (bare letter)
-        XCTAssertThrowsError(try ds.setOverride(HUDHotKey(key: "k", modifiers: []), for: "xyz.machud.scratch/toggle")) { error in
-            guard case ShortcutMutationError.invalidHotKey = error else {
-                return XCTFail("Expected invalidHotKey, got \(error)")
-            }
-        }
-
-        // Valid custom override succeeds
-        try ds.setOverride(HUDHotKey(key: "k", modifiers: ["control", "option"]), for: "xyz.machud.scratch/toggle")
-        let updated = try XCTUnwrap(ds.entries().first { $0.id == "xyz.machud.scratch/toggle" })
-        XCTAssertEqual(updated.effectiveHotKey, HUDHotKey(key: "k", modifiers: ["control", "option"]))
-        XCTAssertTrue(updated.isCustomized)
-        XCTAssertFalse(updated.isDisabled)
-
-        // Disable sets HUDHotKey.none
-        try ds.setOverride(HUDHotKey.none, for: "xyz.machud.scratch/toggle")
-        let disabled = try XCTUnwrap(ds.entries().first { $0.id == "xyz.machud.scratch/toggle" })
-        XCTAssertNil(disabled.effectiveHotKey)
-        XCTAssertTrue(disabled.isDisabled)
-        XCTAssertEqual(disabled.state, .disabled)
-
-        // Reset restores default
-        try ds.resetToDefault(for: "xyz.machud.scratch/toggle")
-        let restored = try XCTUnwrap(ds.entries().first { $0.id == "xyz.machud.scratch/toggle" })
-        XCTAssertEqual(restored.effectiveHotKey, HUDHotKey(key: "n", modifiers: ["control", "option"]))
-        XCTAssertFalse(restored.isCustomized)
-    }
-
-    func testShortcutsTabModelGroupingAndFiltering() {
-        let sources = makeSources()
-        let ds = StaticShortcutsDataSource(config: { .defaults }, sources: { sources })
-        let model = ShortcutsTabModel(dataSource: ds)
-        model.reload()
-
-        XCTAssertEqual(model.groups.map(\.id), ["machud", "xyz.machud.scratch", "xyz.machud.stash"])
-        XCTAssertEqual(model.filteredGroups.count, 3)
-
-        model.filterText = "Quick Draw"
-        XCTAssertEqual(model.filteredGroups.map(\.id), ["xyz.machud.stash"])
-        XCTAssertEqual(model.filteredGroups.first?.entries.map(\.id), ["xyz.machud.stash/quick-draw"])
-
-        // Recording a clash surfaces lastError without mutating
-        model.filterText = ""
-        model.assign(HUDHotKey(key: "v", modifiers: ["control", "option"]), to: "xyz.machud.scratch/toggle")
-        XCTAssertNotNil(model.lastError)
-    }
-
     // MARK: - Key Recorder Converter
 
     func testKeyRecorderConverterTranslatesKeysAndModifiers() {
@@ -245,7 +362,6 @@ final class SettingsRevampTests: XCTestCase {
         let f5 = KeyRecorderConverter.hotKey(keyCode: UInt16(kVK_F5), modifierFlags: [])
         XCTAssertEqual(f5, HUDHotKey(key: "f5", modifiers: []))
 
-        // Escape cancels (returns nil)
         XCTAssertNil(KeyRecorderConverter.hotKey(keyCode: UInt16(kVK_Escape), modifierFlags: []))
     }
 
@@ -258,8 +374,12 @@ final class SettingsRevampTests: XCTestCase {
 
         XCTAssertEqual(model.providers.map(\.title), ["Scratch pads", "Stash snippets & Quick Draw"])
         XCTAssertEqual(model.providers.map(\.isRunning), [true, false])
-        // Scratch has 2 palette commands; Stash has 2 palette commands (quick-draw has palette: false)
         XCTAssertEqual(model.commandApps.map(\.appID), ["xyz.machud.scratch", "xyz.machud.stash"])
         XCTAssertEqual(model.commandApps.map(\.commandCount), [2, 2])
     }
+}
+
+private final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
 }

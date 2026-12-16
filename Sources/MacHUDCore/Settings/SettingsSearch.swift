@@ -136,6 +136,22 @@ struct SettingsSearchIndex: Equatable {
             if let schema = source.bundleSchema {
                 for field in schema.settings {
                     indexedKeys.insert(field.key)
+                    if isGeneral, let shortcutID = MacHUDSettings.hotKeyEntryIDs[field.key] {
+                        // Legacy hotkey chord rows are hidden in General UI; route search hits to Shortcuts.
+                        items.append(SettingsSearchItem(
+                            id: "setting:\(ShortcutsTabModel.tabID):\(field.key)",
+                            kind: .setting,
+                            pageID: ShortcutsTabModel.tabID,
+                            pageTitle: "Shortcuts",
+                            pageSymbol: "command",
+                            targetKey: shortcutID,
+                            title: field.title,
+                            subtitle: "Shortcuts · MacHUD",
+                            help: field.help,
+                            keywords: [field.key, shortcutID, "hotkey", "shortcut", "MacHUD"]
+                        ))
+                        continue
+                    }
                     let groupTitle = field.group ?? pageTitle
                     var keywords = [field.key, groupTitle, pageTitle]
                     keywords += field.options.flatMap { [$0.title, $0.value] }

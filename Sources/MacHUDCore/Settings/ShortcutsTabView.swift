@@ -197,7 +197,7 @@ private struct ShortcutEntryRow: View {
                 HStack(spacing: 6) {
                     Text(entry.title)
                         .font(.body.weight(.medium))
-                        .foregroundStyle(entry.isDisabled ? .secondary : .primary)
+                        .foregroundStyle(entry.isDisabled || entry.isInactiveMacHUDDefault ? .secondary : .primary)
                     if entry.trigger == .hold {
                         ShortcutBadge(text: "Hold", tint: .blue)
                     }
@@ -207,15 +207,21 @@ private struct ShortcutEntryRow: View {
                     if entry.hasInput {
                         ShortcutBadge(text: "Input", tint: .purple)
                     }
-                    if entry.isCustomized && !entry.isDisabled {
+                    if entry.isOverridden && !entry.isDisabled {
                         ShortcutBadge(text: "Custom", tint: .accentColor)
                     }
+                    statusBadge
                 }
                 if let help = entry.help, !help.isEmpty {
                     Text(help)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                }
+                if let reason = entry.inactiveReason {
+                    Text("Inactive — \(reason.lowercased()).")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
                 if let clash = entry.clash {
                     Label(clash.message, systemImage: "exclamationmark.triangle.fill")
@@ -240,8 +246,8 @@ private struct ShortcutEntryRow: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(entry.isCustomized ? .primary : .tertiary)
-                .disabled(!entry.isCustomized)
+                .foregroundStyle(entry.isOverridden ? .primary : .tertiary)
+                .disabled(!entry.isOverridden)
                 .help(entry.defaultHotKey.map { "Reset to default (\($0.display))" } ?? "Reset to default (none)")
 
                 Button(action: onDisable) {
@@ -266,6 +272,26 @@ private struct ShortcutEntryRow: View {
     }
 
     @ViewBuilder
+    private var statusBadge: some View {
+        if entry.isInactiveMacHUDDefault {
+            ShortcutBadge(text: "Inactive", tint: .secondary)
+        } else {
+            switch entry.status {
+            case .appManaged:
+                ShortcutBadge(text: "App-managed", tint: .secondary)
+            case .awaitingAck:
+                ShortcutBadge(text: "Handing off", tint: .secondary)
+            case .failed:
+                ShortcutBadge(text: "Failed", tint: .red)
+            case .hostingOff where entry.effectiveHotKey != nil:
+                ShortcutBadge(text: "Hosting off", tint: .secondary)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
     private var recorderLabel: some View {
         if isRecording {
             Text("Type shortcut…")
@@ -276,7 +302,7 @@ private struct ShortcutEntryRow: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18)))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 1.5))
         } else if let hk = entry.effectiveHotKey {
-            KeyCapBadge(hotKey: hk, isClash: entry.clash != nil)
+            KeyCapBadge(hotKey: hk, isClash: entry.clash != nil, isMuted: entry.isInactiveMacHUDDefault)
         } else if entry.isDisabled {
             Text("Disabled")
                 .font(.caption)
@@ -301,20 +327,21 @@ private struct ShortcutEntryRow: View {
 struct KeyCapBadge: View {
     let hotKey: HUDHotKey
     var isClash: Bool = false
+    var isMuted: Bool = false
 
     var body: some View {
         Text(Self.formatted(hotKey))
             .font(.system(.caption, design: .rounded).weight(.semibold))
-            .foregroundStyle(isClash ? .orange : .primary)
+            .foregroundStyle(isClash ? .orange : (isMuted ? .secondary : .primary))
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isClash ? Color.orange.opacity(0.16) : Color.primary.opacity(0.1))
+                    .fill(isClash ? Color.orange.opacity(0.16) : Color.primary.opacity(isMuted ? 0.06 : 0.1))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isClash ? Color.orange.opacity(0.7) : Color.primary.opacity(0.16), lineWidth: 1)
+                    .strokeBorder(isClash ? Color.orange.opacity(0.7) : Color.primary.opacity(isMuted ? 0.1 : 0.16), lineWidth: 1)
             )
     }
 

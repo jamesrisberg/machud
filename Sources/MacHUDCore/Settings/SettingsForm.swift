@@ -48,6 +48,16 @@ struct SettingsForm: Equatable {
     var rows: [Row] { sections.flatMap(\.rows) }
     func row(_ key: String) -> Row? { rows.first { $0.key == key } }
 
+    /// Returns a copy with any row whose key is in `excluded` omitted, dropping empty sections.
+    func filtering(excluding excluded: Set<String>) -> SettingsForm {
+        guard !excluded.isEmpty else { return self }
+        let kept = sections.compactMap { section -> Section? in
+            let rows = section.rows.filter { !excluded.contains($0.key) }
+            return rows.isEmpty ? nil : Section(title: section.title, rows: rows)
+        }
+        return SettingsForm(sections: kept)
+    }
+
     static let otherTitle = "Other"
 
     static func build(schema: HUDSettingsSchema?, values: [String: Any]) -> SettingsForm {

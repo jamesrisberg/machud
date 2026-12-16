@@ -86,10 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         feed = FeedBroker(externals: externals)
         feed.registerControl(control)
         machud = MacHUDServices(externals: externals, host: hudHost)
-        machud.configureSettingsPages(
-            config: { [weak store] in store?.config ?? .defaults },
-            saveConfig: { [weak store] in store?.save($0) }
-        )
+        machud.configureSettingsPages(config: { [weak store] in store?.config ?? .defaults })
         machud.registerControl(control)
         installCatalog()
         installVoice()
@@ -423,10 +420,15 @@ extension AppDelegate {
             servesWidgets: { [weak widgets] in !(widgets?.servingApps.isEmpty ?? true) })
         reg.registerControl(control)
         shortcuts = reg
+        machud.bindShortcuts(reg)
+        hudHost.ownSettings?.clashCheck = { [weak reg] hk, entryID in reg?.clash(for: hk, excluding: entryID) }
         let previous = store.onChange
-        store.onChange = { [weak reg] in
+        store.onChange = { [weak reg, weak machud] in
             previous?()
-            MainActor.assumeIsolated { reg?.refresh() }
+            MainActor.assumeIsolated {
+                reg?.refresh()
+                machud?.settingsWindow.model.searchTab?.reload()
+            }
         }
     }
 

@@ -51,24 +51,32 @@ final class MacHUDServices: NSObject {
         return out
     }
 
-    /// Wires the Shortcuts and Search settings pages against `config` (Phase 1 static data source;
-    /// Phase 2 swaps `settingsWindow.model.shortcuts?.dataSource` to the live `ShortcutRegistry`).
-    func configureSettingsPages(config: @escaping () -> Config, saveConfig: ((Config) -> Void)? = nil) {
-        let dataSource = StaticShortcutsDataSource(
-            config: config,
-            sources: { [weak self] in self?.settingsSources() ?? [] },
-            saveConfig: saveConfig
-        )
-        let shortcuts = ShortcutsTabModel(dataSource: dataSource)
-        shortcuts.reload()
-        settingsWindow.model.shortcuts = shortcuts
-
+    /// Wires the Search settings page against `config`.
+    func configureSettingsPages(config: @escaping () -> Config) {
         let searchTab = SearchTabModel(
             config: config,
             sources: { [weak self] in self?.settingsSources() ?? [] }
         )
         searchTab.reload()
         settingsWindow.model.searchTab = searchTab
+    }
+
+    /// Binds the Settings window's Shortcuts page and per-app command shortcut displays to the
+    /// live `ShortcutRegistry`.
+    func bindShortcuts(_ registry: ShortcutRegistry) {
+        let dataSource = LiveShortcutsDataSource(
+            registry: registry,
+            symbols: { [weak self] in
+                var map: [String: String] = [:]
+                for app in self?.externals.apps ?? [] {
+                    map[app.id] = app.manifest.appSymbol
+                }
+                return map
+            }
+        )
+        let model = ShortcutsTabModel(dataSource: dataSource)
+        model.reload()
+        settingsWindow.model.shortcuts = model
     }
 
     // MARK: - Control

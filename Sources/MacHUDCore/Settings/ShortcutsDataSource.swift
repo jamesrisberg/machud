@@ -3,68 +3,54 @@ import Carbon
 import Foundation
 import HUDKit
 
-/// Why a shortcut chord conflicts with another binding.
-enum ShortcutClash: Equatable, Hashable, Sendable {
-    /// Another MacHUD or discovered family app command uses the same chord.
-    case family(entryID: String, title: String, appName: String)
-    /// A known macOS system shortcut (for example enabled Spotlight ⌘Space).
-    case system(String)
+// MARK: - UI Extensions on ShortcutRegistry's Canonical Types
 
+extension ShortcutClash {
+    /// Human-readable message shown in the Shortcuts page clash badge.
     var message: String {
         switch self {
-        case .family(_, let title, let appName): return "Clashes with \(appName): \(title)"
-        case .system(let detail): return detail
+        case .family(_, let ownerName, let title):
+            return "Clashes with \(ownerName): \(title)"
+        case .system(let label):
+            return "Used by macOS (\(label)) — turn it off in System Settings"
         }
     }
 }
 
-/// Registration / handoff state of one shortcut entry.
-enum ShortcutRegistrationState: Equatable, Hashable, Sendable {
-    case registered
-    case appOwned
-    case disabled
-    case unbound
-    case clash
-    case failed(String)
-
-    var label: String {
-        switch self {
-        case .registered: return "Active"
-        case .appOwned: return "App-owned"
-        case .disabled: return "Disabled"
-        case .unbound: return "Unbound"
-        case .clash: return "Clash"
-        case .failed(let reason): return "Failed: \(reason)"
+extension ShortcutEntry {
+    /// Group identifier used by the Shortcuts page (`"machud"` for MacHUD, bundle id for apps).
+    var groupID: String {
+        switch owner {
+        case .machud: return "machud"
+        case .app(let id, _, _): return id
         }
     }
-}
 
-/// One row on the Shortcuts page: either a MacHUD hotkey (`machud/<key>`) or an app manifest
-/// command (`<appID>/<commandID>`).
-struct ShortcutEntry: Identifiable, Equatable, Sendable {
-    /// `"machud/<name>"` or `"<appID>/<commandID>"`.
-    var id: String
-    var appID: String
-    var appName: String
-    var appSymbol: String
-    var bundleURL: URL?
-    var title: String
-    var help: String?
-    var defaultHotKey: HUDHotKey?
-    /// `nil` = using default; `HUDHotKey.none` = explicitly disabled; other = custom override.
-    var override: HUDHotKey?
-    var trigger: HUDCommand.Trigger = .press
-    var confirm: Bool = false
-    var hasInput: Bool = false
-    var clash: ShortcutClash?
-    var state: ShortcutRegistrationState = .registered
+    /// Bundle URL for discovered app entries, nil for MacHUD itself.
+    var bundleURL: URL? {
+        switch owner {
+        case .machud: return nil
+        case .app(_, _, let url): return url
+        }
+    }
 
-    var isDisabled: Bool { override?.isNone == true }
-    var isCustomized: Bool { override != nil }
+    /// True when a MacHUD built-in shortcut has a chord (e.g. `⌃⌥W` or `⌃⌥B`), no clash,
+    /// and is currently inactive because its feature is off (no widget apps / menu bar hiding off).
+    var isInactiveMacHUDDefault: Bool {
+        owner == .machud && effectiveHotKey != nil && clash == nil && status == .unassigned
+    }
 
-    var effectiveHotKey: HUDHotKey? {
-        if let override { return override.isNone ? nil : override }
-        return defaultHotKey
+    /// Explains why an inactive MacHUD built-in shortcut is not registered right now.
+    var inactiveReason: String? {
+        guard isInactiveMacHUDDefault else { return nil }
+        switch id {
+        case ShortcutRegistry.MacHUDID.widgets:
+            return "No widget apps installed"
+        case ShortcutRegistry.MacHUDID.menuBar:
+            return "Menu bar hiding is off"
+        default:
+            return "Feature is off"
+        }
     }
 }
 
@@ -77,323 +63,244 @@ struct ShortcutGroup: Identifiable, Equatable {
     var entries: [ShortcutEntry]
 }
 
-enum ShortcutMutationError: Error, LocalizedError, Equatable {
-    case invalidHotKey(String)
-    case clash(ShortcutClash)
-    case unknownEntry(String)
-    case readOnly(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidHotKey(let reason): return reason
-        case .clash(let clash): return clash.message
-        case .unknownEntry(let id): return "Unknown shortcut \(id)"
-        case .readOnly(let reason): return reason
-        }
-    }
-}
-
-/// Abstraction backing the Shortcuts page.
-///
-/// Phase 1 binds to `StaticShortcutsDataSource` (reading `layouts.json` hotkeys and static
-/// `HUDManifest.usableCommands` defaults). Phase 2 swaps in Lane BC's live `ShortcutRegistry`
-/// without changing the Shortcuts UI.
+/// Abstraction backing the Shortcuts page (`ShortcutsTabModel`).
+/// Production wires `LiveShortcutsDataSource` to `AppDelegate.shortcuts` (`ShortcutRegistry`);
+/// offline snapshot/unit fixtures can use `StaticShortcutsDataSource`.
 @MainActor
 protocol ShortcutsDataSource: AnyObject {
     /// Called whenever underlying entries change externally (for example after rescan or socket edits).
     var onChange: (() -> Void)? { get set }
+    /// Refreshes underlying state if needed (for example re-checking system shortcuts on window show).
+    func refresh()
     /// All entries in display order: MacHUD first, then each discovered app's commands.
     func entries() -> [ShortcutEntry]
-    /// Sets a custom shortcut (`HUDHotKey.none` disables). Throws `ShortcutMutationError` on invalid chord or clash.
+    /// Sets a custom shortcut (`HUDHotKey.none` disables). Throws `ShortcutError` on invalid chord or clash.
     func setOverride(_ hotKey: HUDHotKey, for id: String) throws
     /// Clears any override for `id`, restoring its default shortcut.
     func resetToDefault(for id: String) throws
+    /// SF Symbol fallback for an app group header when no bundle icon is on disk.
+    func symbol(forAppID appID: String) -> String
 }
 
-/// Phase 1 `ShortcutsDataSource`: reads MacHUD hotkeys from `Config` (`layouts.json`) and app
-/// command defaults from static `SettingsSource.commands`. Keeps overrides in memory (and optionally
-/// persists MacHUD's own hotkeys when `saveConfig` is wired) with full family & system clash refusal.
+/// Live `ShortcutsDataSource` backed directly by `ShortcutRegistry`.
+@MainActor
+final class LiveShortcutsDataSource: ShortcutsDataSource {
+    var onChange: (() -> Void)?
+
+    private let registry: ShortcutRegistry
+    private let symbolsProvider: () -> [String: String]
+
+    init(registry: ShortcutRegistry, symbols: @escaping () -> [String: String] = { [:] }) {
+        self.registry = registry
+        self.symbolsProvider = symbols
+        let previous = registry.onChange
+        registry.onChange = { [weak self] in
+            previous?()
+            self?.onChange?()
+        }
+    }
+
+    func refresh() {
+        registry.refresh()
+    }
+
+    func entries() -> [ShortcutEntry] {
+        registry.entries
+    }
+
+    func setOverride(_ hotKey: HUDHotKey, for id: String) throws {
+        _ = try registry.set(hotKey, for: id)
+    }
+
+    func resetToDefault(for id: String) throws {
+        _ = try registry.clear(id: id)
+    }
+
+    func symbol(forAppID appID: String) -> String {
+        if appID == "machud" { return "rectangle.3.group" }
+        return symbolsProvider()[appID] ?? "app"
+    }
+}
+
+/// Offline `ShortcutsDataSource` backed by static `Config` + `SettingsSource` fixtures,
+/// used by deterministic offscreen snapshot tests without launching a supervisor.
 @MainActor
 final class StaticShortcutsDataSource: ShortcutsDataSource {
     var onChange: (() -> Void)?
 
     private let configProvider: () -> Config
     private let sourcesProvider: () -> [SettingsSource]
-    private let saveConfig: ((Config) -> Void)?
+    private let servesWidgets: () -> Bool
     private let systemClash: ((HUDHotKey) -> String?)?
-
-    /// Phase 1 overrides keyed by entry id (`"machud/<key>"` or `"<appID>/<commandID>"`).
     private var overrides: [String: HUDHotKey] = [:]
 
     init(
         config: @escaping () -> Config,
         sources: @escaping () -> [SettingsSource],
-        saveConfig: ((Config) -> Void)? = nil,
+        servesWidgets: @escaping () -> Bool = { true },
         systemClash: ((HUDHotKey) -> String?)? = nil
     ) {
         self.configProvider = config
         self.sourcesProvider = sources
-        self.saveConfig = saveConfig
+        self.servesWidgets = servesWidgets
         self.systemClash = systemClash
     }
 
+    func refresh() {}
+
+    func symbol(forAppID appID: String) -> String {
+        if appID == "machud" { return "rectangle.3.group" }
+        return sourcesProvider().first(where: { $0.id == appID })?.symbol ?? "app"
+    }
+
     func entries() -> [ShortcutEntry] {
-        var raw = buildRawEntries()
-        applyClashes(to: &raw)
-        return raw
+        let cfg = configProvider()
+        let hk = cfg.hotkeys ?? .defaults
+        let mb = cfg.menuBar ?? MenuBarConfig()
+
+        struct Draft {
+            var id: String
+            var owner: ShortcutEntry.Owner
+            var commandID: String
+            var title: String
+            var help: String?
+            var trigger: HUDCommand.Trigger = .press
+            var confirm: Bool = false
+            var hasInput: Bool = false
+            var palette: Bool = false
+            var defaultHotKey: HUDHotKey?
+            var overrideHotKey: HUDHotKey?
+            var effectiveHotKey: HUDHotKey?
+            var machudActive: Bool = true
+        }
+
+        var drafts: [Draft] = []
+
+        func addMacHUD(id: String, commandID: String, title: String, help: String?,
+                       defaultKey: HUDHotKey?, configuredKey: HUDHotKey?,
+                       trigger: HUDCommand.Trigger = .press, active: Bool = true) {
+            let override: HUDHotKey?
+            if let mem = overrides[id] {
+                override = mem
+            } else if configuredKey?.canonical != defaultKey?.canonical {
+                override = configuredKey ?? (defaultKey != nil ? HUDHotKey.none : nil)
+            } else {
+                override = nil
+            }
+            let effective = Self.effectiveKey(override: override, defaultKey: defaultKey)
+            drafts.append(Draft(id: id, owner: .machud, commandID: commandID, title: title, help: help,
+                                trigger: trigger, defaultHotKey: defaultKey, overrideHotKey: override,
+                                effectiveHotKey: effective, machudActive: effective != nil && active))
+        }
+
+        addMacHUD(id: ShortcutRegistry.MacHUDID.loadoutMenu, commandID: "loadoutMenu",
+                  title: "Loadout Wheel", help: "Hold to open the radial wheel; tap to open Search.",
+                  defaultKey: Hotkeys.defaults.loadoutMenu, configuredKey: hk.effectiveLoadoutMenu, trigger: .hold)
+        addMacHUD(id: ShortcutRegistry.MacHUDID.dock, commandID: "dock",
+                  title: "Show / Hide Tool Dock", help: "Shows or hides the MacHUD tool dock.",
+                  defaultKey: Hotkeys.defaults.dock, configuredKey: hk.effectiveDock)
+        addMacHUD(id: ShortcutRegistry.MacHUDID.search, commandID: "search",
+                  title: "Search Bar", help: "Opens or closes MacHUD's search bar.",
+                  defaultKey: nil, configuredKey: hk.effectiveSearch)
+        addMacHUD(id: ShortcutRegistry.MacHUDID.widgets, commandID: "widgets",
+                  title: "Reveal Desktop Widgets", help: "Raises desktop widgets above your windows.",
+                  defaultKey: Hotkeys.defaultWidgets, configuredKey: hk.widgetsReveal, active: servesWidgets())
+        addMacHUD(id: ShortcutRegistry.MacHUDID.menuBar, commandID: "menuBar",
+                  title: "Collapse / Expand Menu Bar", help: "Toggles hidden menu bar items.",
+                  defaultKey: MenuBarConfig.defaultHotkey, configuredKey: mb.effectiveHotkey(hotkeys: cfg.hotkeys),
+                  active: mb.isEnabled)
+
+        for source in sourcesProvider() where source.id != "machud" {
+            let url = source.bundleURL ?? URL(fileURLWithPath: "/Applications/\(source.title).app")
+            let owner = ShortcutEntry.Owner.app(id: source.id, name: source.title, bundleURL: url)
+            for cmd in source.commands {
+                let id = "\(source.id)/\(cmd.id)"
+                let override = overrides[id]
+                let effective = Self.effectiveKey(override: override, defaultKey: cmd.hotkey?.canonical)
+                drafts.append(Draft(id: id, owner: owner, commandID: cmd.id, title: cmd.title, help: cmd.help,
+                                    trigger: cmd.trigger, confirm: cmd.confirm, hasInput: cmd.input != nil,
+                                    palette: cmd.palette, defaultHotKey: cmd.hotkey?.canonical,
+                                    overrideHotKey: override, effectiveHotKey: effective, machudActive: false))
+            }
+        }
+
+        // Detect clashes
+        var claimedBy: [HUDHotKey: (id: String, ownerName: String, title: String)] = [:]
+        var clashes: [String: ShortcutClash] = [:]
+        for draft in drafts {
+            guard let chord = draft.effectiveHotKey?.canonical else { continue }
+            if let owner = claimedBy[chord] {
+                clashes[draft.id] = .family(entryID: owner.id, ownerName: owner.ownerName, title: owner.title)
+            } else if let label = systemClash?(chord) {
+                clashes[draft.id] = .system(label: label)
+            } else {
+                let ownerName: String
+                switch draft.owner {
+                case .machud: ownerName = "MacHUD"
+                case .app(_, let name, _): ownerName = name
+                }
+                claimedBy[chord] = (draft.id, ownerName, draft.title)
+            }
+        }
+
+        return drafts.map { draft in
+            let clash = clashes[draft.id]
+            let status: ShortcutEntry.RegistrationStatus
+            if draft.effectiveHotKey == nil {
+                status = .unassigned
+            } else if clash != nil {
+                status = .clash
+            } else if draft.owner == .machud {
+                status = draft.machudActive ? .registered : .unassigned
+            } else {
+                status = .registered
+            }
+            return ShortcutEntry(
+                id: draft.id, owner: draft.owner, commandID: draft.commandID,
+                title: draft.title, help: draft.help, trigger: draft.trigger,
+                confirm: draft.confirm, hasInput: draft.hasInput, palette: draft.palette,
+                defaultHotKey: draft.defaultHotKey, overrideHotKey: draft.overrideHotKey,
+                effectiveHotKey: draft.effectiveHotKey, status: status, clash: clash
+            )
+        }
     }
 
     func setOverride(_ hotKey: HUDHotKey, for id: String) throws {
         let current = entries()
         guard current.contains(where: { $0.id == id }) else {
-            throw ShortcutMutationError.unknownEntry(id)
+            throw ShortcutError.unknownEntry(id)
         }
-
         if hotKey.isNone {
             overrides[id] = HUDHotKey.none
-            persistMacHUDHotKeyIfNeeded(id: id, hotKey: HUDHotKey.none)
             onChange?()
             return
         }
-
+        if let problem = hotKey.problem {
+            throw ShortcutError.invalidHotKey(problem)
+        }
         let canonical = hotKey.canonical
-        if let problem = canonical.problem {
-            throw ShortcutMutationError.invalidHotKey(problem)
-        }
-
-        // Refuse family clash against any other active entry.
         if let other = current.first(where: { $0.id != id && $0.effectiveHotKey?.canonical == canonical }) {
-            throw ShortcutMutationError.clash(.family(entryID: other.id, title: other.title, appName: other.appName))
+            throw ShortcutError.clash(canonical, .family(entryID: other.id, ownerName: other.appName, title: other.title))
         }
-
-        // Refuse known system clash.
-        if let reason = systemClash?(canonical) {
-            throw ShortcutMutationError.clash(.system(reason))
+        if let label = systemClash?(canonical) {
+            throw ShortcutError.clash(canonical, .system(label: label))
         }
-
         overrides[id] = canonical
-        persistMacHUDHotKeyIfNeeded(id: id, hotKey: canonical)
         onChange?()
     }
 
     func resetToDefault(for id: String) throws {
         let current = entries()
-        guard let entry = current.first(where: { $0.id == id }) else {
-            throw ShortcutMutationError.unknownEntry(id)
-        }
-        // Check if restoring default would clash with another active entry.
-        if let def = entry.defaultHotKey?.canonical {
-            if let other = current.first(where: { $0.id != id && $0.effectiveHotKey?.canonical == def }) {
-                throw ShortcutMutationError.clash(.family(entryID: other.id, title: other.title, appName: other.appName))
-            }
-            if let reason = systemClash?(def) {
-                throw ShortcutMutationError.clash(.system(reason))
-            }
+        guard current.contains(where: { $0.id == id }) else {
+            throw ShortcutError.unknownEntry(id)
         }
         overrides.removeValue(forKey: id)
-        persistMacHUDHotKeyIfNeeded(id: id, hotKey: nil)
         onChange?()
-    }
-
-    // MARK: - Building entries
-
-    private func buildRawEntries() -> [ShortcutEntry] {
-        let config = configProvider()
-        let hotkeys = config.hotkeys ?? .defaults
-        let menuBar = config.menuBar ?? MenuBarConfig()
-        var out: [ShortcutEntry] = []
-
-        func addMacHUD(
-            key: String,
-            title: String,
-            help: String?,
-            defaultKey: HUDHotKey?,
-            configuredKey: HUDHotKey?,
-            trigger: HUDCommand.Trigger = .press
-        ) {
-            let id = "machud/\(key)"
-            let override: HUDHotKey?
-            if let mem = overrides[id] {
-                override = mem
-            } else if configuredKey?.canonical != defaultKey?.canonical {
-                if let configuredKey {
-                    override = configuredKey
-                } else if defaultKey != nil {
-                    override = HUDHotKey.none
-                } else {
-                    override = nil
-                }
-            } else {
-                override = nil
-            }
-            let effective = Self.effectiveKey(override: override, defaultKey: defaultKey)
-            let state: ShortcutRegistrationState = override?.isNone == true
-                ? .disabled
-                : (effective == nil ? .unbound : .registered)
-            out.append(ShortcutEntry(
-                id: id,
-                appID: "machud",
-                appName: "MacHUD",
-                appSymbol: "rectangle.3.group",
-                bundleURL: nil,
-                title: title,
-                help: help,
-                defaultHotKey: defaultKey,
-                override: override,
-                trigger: trigger,
-                clash: nil,
-                state: state
-            ))
-        }
-
-        addMacHUD(
-            key: "loadoutMenu",
-            title: "Radial menu",
-            help: "Hold for the loadout wheel; tap to open search.",
-            defaultKey: Hotkeys.defaults.loadoutMenu,
-            configuredKey: hotkeys.loadoutMenu,
-            trigger: .hold
-        )
-        addMacHUD(
-            key: "dock",
-            title: "Tool dock",
-            help: "Show or hide the tool dock.",
-            defaultKey: Hotkeys.defaults.dock,
-            configuredKey: hotkeys.dock
-        )
-        addMacHUD(
-            key: "menuBar",
-            title: "Menu bar",
-            help: "Expand or collapse hidden menu bar items.",
-            defaultKey: MenuBarConfig.defaultHotkey,
-            configuredKey: menuBar.effectiveHotkey(hotkeys: config.hotkeys)
-        )
-        addMacHUD(
-            key: "widgets",
-            title: "Reveal desktop widgets",
-            help: "Raise desktop widgets above windows.",
-            defaultKey: Hotkeys.defaultWidgets,
-            configuredKey: hotkeys.widgetsReveal
-        )
-        addMacHUD(
-            key: "search",
-            title: "Search bar",
-            help: "Open or close the search bar (turn Spotlight's ⌘Space off first to use ⌘Space).",
-            defaultKey: nil,
-            configuredKey: hotkeys.search
-        )
-
-        // Per-loadout hotkeys for offered loadouts that define one.
-        for loadout in ExperimentalLoadouts.offered(in: config) where loadout.hotkey != nil {
-            let slug = loadout.name.lowercased().replacingOccurrences(of: " ", with: "-")
-            let id = "machud/loadout/\(slug)"
-            let override = overrides[id]
-            let effective = Self.effectiveKey(override: override, defaultKey: loadout.hotkey)
-            let state: ShortcutRegistrationState = override?.isNone == true
-                ? .disabled
-                : (effective == nil ? .unbound : .registered)
-            out.append(ShortcutEntry(
-                id: id,
-                appID: "machud",
-                appName: "MacHUD",
-                appSymbol: "rectangle.3.group",
-                bundleURL: nil,
-                title: "Apply \"\(loadout.name)\"",
-                help: "Apply the \(loadout.name) loadout directly.",
-                defaultHotKey: loadout.hotkey,
-                override: override,
-                clash: nil,
-                state: state
-            ))
-        }
-
-        // Discovered apps' manifest commands.
-        for source in sourcesProvider() where source.id != "machud" {
-            for command in source.commands {
-                let id = "\(source.id)/\(command.id)"
-                let override = overrides[id]
-                let effective = Self.effectiveKey(override: override, defaultKey: command.hotkey)
-                let state: ShortcutRegistrationState = override?.isNone == true
-                    ? .disabled
-                    : (effective == nil ? .unbound : .registered)
-                out.append(ShortcutEntry(
-                    id: id,
-                    appID: source.id,
-                    appName: source.title,
-                    appSymbol: source.symbol,
-                    bundleURL: source.bundleURL,
-                    title: command.title,
-                    help: command.help,
-                    defaultHotKey: command.hotkey,
-                    override: override,
-                    trigger: command.trigger,
-                    confirm: command.confirm,
-                    hasInput: command.input != nil,
-                    clash: nil,
-                    state: state
-                ))
-            }
-        }
-        return out
     }
 
     private static func effectiveKey(override: HUDHotKey?, defaultKey: HUDHotKey?) -> HUDHotKey? {
         if let override { return override.isNone ? nil : override }
         return defaultKey
-    }
-
-    private func applyClashes(to entries: inout [ShortcutEntry]) {
-        // Group indices by canonical chord to detect family clashes.
-        var byChord: [HUDHotKey: [Int]] = [:]
-        for idx in entries.indices {
-            if let hk = entries[idx].effectiveHotKey?.canonical {
-                byChord[hk, default: []].append(idx)
-            }
-        }
-        for (_, indices) in byChord where indices.count > 1 {
-            for idx in indices {
-                if let otherIdx = indices.first(where: { $0 != idx }) {
-                    let other = entries[otherIdx]
-                    entries[idx].clash = .family(entryID: other.id, title: other.title, appName: other.appName)
-                    entries[idx].state = .clash
-                }
-            }
-        }
-        // System clashes (only when not already flagged as a family clash).
-        if let systemClash {
-            for idx in entries.indices where entries[idx].clash == nil {
-                if let hk = entries[idx].effectiveHotKey?.canonical, let reason = systemClash(hk) {
-                    entries[idx].clash = .system(reason)
-                    entries[idx].state = .clash
-                }
-            }
-        }
-    }
-
-    private func persistMacHUDHotKeyIfNeeded(id: String, hotKey: HUDHotKey?) {
-        guard let saveConfig, id.hasPrefix("machud/") else { return }
-        var config = configProvider()
-        switch id {
-        case "machud/loadoutMenu":
-            config.hotkeys = config.hotkeys ?? .defaults
-            config.hotkeys?.loadoutMenu = hotKey.map { $0.isNone ? nil : $0 } ?? Hotkeys.defaults.loadoutMenu
-        case "machud/dock":
-            config.hotkeys = config.hotkeys ?? .defaults
-            config.hotkeys?.dock = hotKey.map { $0.isNone ? nil : $0 } ?? Hotkeys.defaults.dock
-        case "machud/menuBar":
-            config.menuBar = config.menuBar ?? MenuBarConfig()
-            config.menuBar?.hotkey = hotKey
-            if hotKey == nil { config.hotkeys?.menuBar = nil }
-        case "machud/widgets":
-            config.hotkeys = config.hotkeys ?? .defaults
-            config.hotkeys?.widgets = hotKey
-        case "machud/search":
-            config.hotkeys = config.hotkeys ?? .defaults
-            config.hotkeys?.search = hotKey.flatMap { $0.isNone ? nil : $0 }
-        default:
-            return
-        }
-        saveConfig(config)
     }
 }
 
@@ -426,21 +333,28 @@ final class ShortcutsTabModel: ObservableObject {
         }
     }
 
+    /// Refreshes the underlying data source (re-checking system shortcuts) and rebuilds groups.
+    func refreshAndReload() {
+        dataSource.refresh()
+        reload()
+    }
+
     func reload() {
         let all = dataSource.entries()
         var order: [String] = []
-        var byApp: [String: [ShortcutEntry]] = [:]
+        var byGroup: [String: [ShortcutEntry]] = [:]
         var meta: [String: (title: String, symbol: String, bundleURL: URL?)] = [:]
         for entry in all {
-            if byApp[entry.appID] == nil {
-                order.append(entry.appID)
-                meta[entry.appID] = (entry.appName, entry.appSymbol, entry.bundleURL)
+            let gid = entry.groupID
+            if byGroup[gid] == nil {
+                order.append(gid)
+                meta[gid] = (entry.appName, dataSource.symbol(forAppID: gid), entry.bundleURL)
             }
-            byApp[entry.appID, default: []].append(entry)
+            byGroup[gid, default: []].append(entry)
         }
-        groups = order.compactMap { appID in
-            guard let info = meta[appID], let entries = byApp[appID] else { return nil }
-            return ShortcutGroup(id: appID, title: info.title, symbol: info.symbol, bundleURL: info.bundleURL, entries: entries)
+        groups = order.compactMap { gid in
+            guard let info = meta[gid], let entries = byGroup[gid] else { return nil }
+            return ShortcutGroup(id: gid, title: info.title, symbol: info.symbol, bundleURL: info.bundleURL, entries: entries)
         }
     }
 
@@ -457,6 +371,7 @@ final class ShortcutsTabModel: ObservableObject {
                     entry.effectiveHotKey?.display ?? "",
                     entry.defaultHotKey?.display ?? "",
                     entry.clash?.message ?? "",
+                    entry.inactiveReason ?? "",
                     entry.id,
                 ].joined(separator: " ").lowercased()
                 return tokens.allSatisfy { hay.contains($0) }
@@ -470,8 +385,7 @@ final class ShortcutsTabModel: ObservableObject {
     var clashCount: Int { groups.reduce(0) { $0 + $1.entries.filter { $0.clash != nil }.count } }
 
     func effectiveHotKey(appID: String, commandID: String) -> HUDHotKey? {
-        let id = "\(appID)/\(commandID)"
-        return groups.first { $0.id == appID }?.entries.first { $0.id == id }?.effectiveHotKey
+        entry(id: "\(appID)/\(commandID)")?.effectiveHotKey
     }
 
     func entry(id: String) -> ShortcutEntry? {
@@ -487,6 +401,9 @@ final class ShortcutsTabModel: ObservableObject {
             lastError = nil
             recordingID = nil
             reload()
+        } catch let err as ShortcutError {
+            lastError = err.description
+            recordingID = nil
         } catch {
             lastError = error.localizedDescription
             recordingID = nil
@@ -503,6 +420,8 @@ final class ShortcutsTabModel: ObservableObject {
             lastError = nil
             recordingID = nil
             reload()
+        } catch let err as ShortcutError {
+            lastError = err.description
         } catch {
             lastError = error.localizedDescription
         }
@@ -516,18 +435,7 @@ final class ShortcutsTabModel: ObservableObject {
                 [
                     "id": group.id,
                     "title": group.title,
-                    "entries": group.entries.map { entry -> [String: Any] in
-                        var e: [String: Any] = [
-                            "id": entry.id,
-                            "title": entry.title,
-                            "state": entry.state.label,
-                            "disabled": entry.isDisabled,
-                            "customized": entry.isCustomized,
-                        ]
-                        if let hk = entry.effectiveHotKey { e["hotkey"] = hk.display }
-                        if let clash = entry.clash { e["clash"] = clash.message }
-                        return e
-                    },
+                    "entries": group.entries.map(\.json),
                 ]
             },
         ]

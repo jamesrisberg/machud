@@ -209,14 +209,15 @@ final class SettingsWindowSnapshotTests: XCTestCase {
         let shortcutsDS = StaticShortcutsDataSource(
             config: { config },
             sources: { allSources },
+            servesWidgets: { false },
             systemClash: { hk in
                 hk.canonical == HUDHotKey(key: "space", modifiers: ["command"]).canonical
-                    ? "Spotlight is using ⌘Space — turn it off in System Settings" : nil
+                    ? "Spotlight" : nil
             }
         )
         // Show one custom override and one disabled shortcut in the snapshot for full visual coverage.
         try? shortcutsDS.setOverride(HUDHotKey(key: "k", modifiers: ["control", "option"]), for: "xyz.machud.sift/toggle")
-        try? shortcutsDS.setOverride(HUDHotKey.none, for: "machud/menuBar")
+        try? shortcutsDS.setOverride(HUDHotKey.none, for: "xyz.machud.scratch/toggle")
 
         let shortcuts = ShortcutsTabModel(dataSource: shortcutsDS)
         shortcuts.reload()
