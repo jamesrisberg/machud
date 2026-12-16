@@ -1,4 +1,5 @@
 import XCTest
+import HUDKit
 @testable import MacHUDCore
 
 /// The search bar's matching and ranking: how well a query matches a name, how launch counts
@@ -128,7 +129,7 @@ final class SearchRankingTests: XCTestCase {
         XCTAssertEqual(r.subtitle, "/Applications")
     }
 
-    // MARK: Loadouts and snippets
+    // MARK: Loadouts, commands and app results
 
     func testLoadoutsMatchByName() {
         let ranked = SearchRanking.loadouts(["Messaging", "Code", "Reading"], query: "mess")
@@ -137,18 +138,19 @@ final class SearchRankingTests: XCTestCase {
         XCTAssertEqual(ranked.first?.id, "Messaging")
     }
 
-    func testSnippetKeywordExactlyTypedRanksFirst() {
-        let hits = [SnippetHit(id: "1", name: "Signature", keyword: "sig", collection: "Default", preview: "Best, J"),
-                    SnippetHit(id: "2", name: "Sigma notes", keyword: "sgn", collection: "pkm", preview: "…")]
-        let ranked = SearchRanking.snippets(hits, query: "sig")
-        XCTAssertEqual(ranked.map(\.id), ["1", "2"])
-        XCTAssertEqual(ranked.first?.kind, .snippet)
-    }
-
-    func testSnippetStashMatchedByContentStillShows() {
-        // Stash may match on text the bar does not see; keep it, below the named matches.
-        let hits = [SnippetHit(id: "9", name: "Address", keyword: "addr", collection: "Default", preview: "1 Infinite Loop")]
-        XCTAssertEqual(SearchRanking.snippets(hits, query: "loop").map(\.id), ["9"])
+    func testAppResultsMapScoreAndPreserveOrderWithoutScore() {
+        let provider = AppSearchProvider(appID: "xyz.machud.stash", appName: "Stash",
+                                         bundlePath: "/Applications/Stash.app", socketPath: "/tmp/s.sock",
+                                         searchTitle: "Stash")
+        let hits = [
+            AppSearchHit(provider: provider, result: HUDSearchResult(id: "1", title: "Signature", subtitle: "sig", kind: "snippet", action: "paste", score: 0.9), order: 0),
+            AppSearchHit(provider: provider, result: HUDSearchResult(id: "2", title: "Address", subtitle: "addr", kind: "snippet", action: "paste"), order: 1),
+        ]
+        let ranked = SearchRanking.appResults(hits)
+        XCTAssertEqual(ranked.map(\.title), ["Signature", "Address"])
+        XCTAssertEqual(ranked.first?.kind, .appResult)
+        XCTAssertEqual(ranked.first?.score, 900)
+        XCTAssertEqual(ranked.last?.kindLabel, "Snippet")
     }
 
     // MARK: Merging
@@ -159,14 +161,15 @@ final class SearchRankingTests: XCTestCase {
 
     func testMergeRanksKindsTogetherAndPutsFilesBelow() {
         let merged = SearchRanking.merge([result(.app, "Slack", 700), result(.loadout, "Messaging", 900),
-                                          result(.snippet, "sig", 800)],
+                                          result(.appResult, "sig", 800), result(.command, "Show servers", 850)],
                                          files: [result(.file, "Messaging notes.md", 1000)])
-        XCTAssertEqual(merged.map(\.title), ["Messaging", "sig", "Slack", "Messaging notes.md"])
+        XCTAssertEqual(merged.map(\.title), ["Messaging", "Show servers", "sig", "Slack", "Messaging notes.md"])
     }
 
-    func testTiesPreferAppsThenLoadoutsThenSnippets() {
-        let merged = SearchRanking.merge([result(.snippet, "c", 500), result(.loadout, "b", 500), result(.app, "a", 500)], files: [])
-        XCTAssertEqual(merged.map(\.kind), [.app, .loadout, .snippet])
+    func testTiesPreferAppsThenCommandsThenLoadoutsThenAppResults() {
+        let merged = SearchRanking.merge([result(.appResult, "d", 500), result(.loadout, "c", 500),
+                                          result(.command, "b", 500), result(.app, "a", 500)], files: [])
+        XCTAssertEqual(merged.map(\.kind), [.app, .command, .loadout, .appResult])
     }
 
     func testMergeCapsEachPart() {
