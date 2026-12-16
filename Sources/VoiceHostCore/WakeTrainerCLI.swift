@@ -276,9 +276,10 @@ public enum WakeTrainerCLI {
         sigTerm.resume()
         sigInt.resume()
 
-        // If launched by MacHUDVoice with a parent stdin pipe, cancel on EOF so a SIGKILL of
-        // the parent never orphans a background trainer process.
-        if isatty(STDIN_FILENO) == 0 {
+        // If launched by MacHUDVoice with a parent stdin FIFO pipe, cancel on EOF so a SIGKILL of
+        // the parent never orphans a background trainer process. Ignores terminals and /dev/null.
+        var stdinStat = stat()
+        if fstat(STDIN_FILENO, &stdinStat) == 0, (stdinStat.st_mode & S_IFMT) == S_IFIFO {
             Thread.detachNewThread {
                 var buf = [UInt8](repeating: 0, count: 64)
                 while read(STDIN_FILENO, &buf, buf.count) > 0 {}

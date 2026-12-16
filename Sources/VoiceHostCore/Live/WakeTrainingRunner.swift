@@ -142,12 +142,60 @@ final class SubprocessWakeTrainingRunner: WakeTrainingDriving {
         private let lock = NSLock()
         private var killTimer: DispatchWorkItem?
         private var closed = false
+        /// Owned strictly by `ioQueue` to serialize reads, EOF draining, and source cancellation.
+        var readSource: DispatchSourceRead?
+        var ioClosed = false
 
         init(process: Process, outputPipe: Pipe, stdinPipe: Pipe, maxLineBytes: Int) {
             self.process = process
             self.outputPipe = outputPipe
             self.stdinPipe = stdinPipe
             self.lineBuffer = LineBuffer(maxLineBytes: maxLineBytes)
+        }
+
+        /// Drains all currently readable bytes from `outputPipe` using non-blocking POSIX `read`,
+        /// avoiding Obj-C `NSException` on closed descriptors. Must be called strictly on `ioQueue`.
+        func drainAvailableOnIOQueue(flushOnEOF: Bool) -> (lines: [String], hitEOF: Bool) {
+            guard !ioClosed else { return ([], true) }
+            let fd = outputPipe.fileHandleForReading.fileDescriptor
+            guard fd >= 0 else {
+                closeReadSourceOnIOQueue()
+                return ([], true)
+            }
+            var lines: [String] = []
+            var buf = [UInt8](repeating: 0, count: 16_384)
+            while true {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    lines.append(contentsOf: lineBuffer.consume(Data(bytes: buf, count: n)))
+                } else if n == 0 {
+                    if flushOnEOF { lines.append(contentsOf: lineBuffer.flushTrailing()) }
+                    closeReadSourceOnIOQueue()
+                    return (lines, true)
+                } else {
+                    let err = errno
+                    if err == EINTR { continue }
+                    if err == EAGAIN || err == EWOULDBLOCK {
+                        return (lines, false)
+                    }
+                    if flushOnEOF { lines.append(contentsOf: lineBuffer.flushTrailing()) }
+                    closeReadSourceOnIOQueue()
+                    return (lines, true)
+                }
+            }
+        }
+
+        /// Cancels the read source (whose cancel handler closes `outputPipe.fileHandleForReading`).
+        /// Must be called strictly on `ioQueue`.
+        func closeReadSourceOnIOQueue() {
+            guard !ioClosed else { return }
+            ioClosed = true
+            if let source = readSource {
+                readSource = nil
+                source.cancel()
+            } else {
+                try? outputPipe.fileHandleForReading.close()
+            }
         }
 
         func requestTerminate(gracePeriod: TimeInterval) {
@@ -270,7 +318,9 @@ final class SubprocessWakeTrainingRunner: WakeTrainingDriving {
 
     deinit {
         if let run = liveRunBox.get() {
-            run.outputPipe.fileHandleForReading.readabilityHandler = nil
+            ioQueue.sync {
+                run.closeReadSourceOnIOQueue()
+            }
             run.terminateAndWait(timeout: 0.25)
         }
     }
@@ -300,40 +350,44 @@ final class SubprocessWakeTrainingRunner: WakeTrainingDriving {
         let ioQueue = self.ioQueue
         let runID = run.id
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak run] handle in
-            ioQueue.async {
-                guard let run else {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                let chunk = handle.availableData
-                guard !chunk.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                let lines = run.lineBuffer.consume(chunk)
-                guard !lines.isEmpty else { return }
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { [weak self] in
-                        for line in lines {
-                            self?.handleLine(line, runID: runID)
-                        }
+        let readHandle = outPipe.fileHandleForReading
+        let readFD = readHandle.fileDescriptor
+        let flags = fcntl(readFD, F_GETFL)
+        if flags >= 0 {
+            _ = fcntl(readFD, F_SETFL, flags | O_NONBLOCK)
+        }
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: ioQueue)
+        readSource.setEventHandler { [weak self, weak run] in
+            guard let run else { return }
+            let (lines, _) = run.drainAvailableOnIOQueue(flushOnEOF: true)
+            guard !lines.isEmpty else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { [weak self] in
+                    for line in lines {
+                        self?.handleLine(line, runID: runID)
                     }
                 }
             }
         }
+        readSource.setCancelHandler {
+            try? readHandle.close()
+        }
+        ioQueue.sync {
+            run.readSource = readSource
+        }
+        // Resume before `proc.run()` so `cancel()` on a launch error never touches a suspended source.
+        readSource.resume()
 
         proc.terminationHandler = { [weak self, weak run] finished in
             ioQueue.async {
                 var trailingLines: [String] = []
                 if let run {
-                    let readHandle = run.outputPipe.fileHandleForReading
-                    readHandle.readabilityHandler = nil
-                    if let remainder = try? readHandle.readToEnd(), !remainder.isEmpty {
-                        trailingLines.append(contentsOf: run.lineBuffer.consume(remainder))
+                    let (drained, hitEOF) = run.drainAvailableOnIOQueue(flushOnEOF: true)
+                    trailingLines.append(contentsOf: drained)
+                    if !hitEOF {
+                        trailingLines.append(contentsOf: run.lineBuffer.flushTrailing())
+                        run.closeReadSourceOnIOQueue()
                     }
-                    trailingLines.append(contentsOf: run.lineBuffer.flushTrailing())
-                    try? readHandle.close()
                     run.markClosed()
                 }
                 let exitCode = finished.terminationStatus
@@ -352,8 +406,9 @@ final class SubprocessWakeTrainingRunner: WakeTrainingDriving {
         do {
             try proc.run()
         } catch {
-            outPipe.fileHandleForReading.readabilityHandler = nil
-            try? outPipe.fileHandleForReading.close()
+            ioQueue.sync {
+                run.closeReadSourceOnIOQueue()
+            }
             try? stdinPipe.fileHandleForWriting.close()
             return "Could not start wake word trainer: \(error.localizedDescription)"
         }
@@ -389,7 +444,7 @@ final class SubprocessWakeTrainingRunner: WakeTrainingDriving {
         cancelRequested = true
         guard let run = activeRun else { return }
         ioQueue.sync {
-            run.outputPipe.fileHandleForReading.readabilityHandler = nil
+            run.closeReadSourceOnIOQueue()
         }
         run.terminateAndWait(timeout: timeout)
         activeRun = nil
