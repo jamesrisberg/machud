@@ -1,38 +1,101 @@
 import Foundation
+import HUDKit
 
 /// What a search bar row is.
 enum SearchKind: String, CaseIterable {
-    case app, loadout, snippet, file
+    case app, command, loadout, appResult, file
 
-    /// The row's caption.
+    /// The row's default caption.
     var label: String {
         switch self {
         case .app: "Application"
+        case .command: "Command"
         case .loadout: "Loadout"
-        case .snippet: "Snippet"
+        case .appResult: "Result"
         case .file: "File"
         }
     }
 
-    /// Between equal scores, apps come first, then loadouts, then snippets.
+    /// Between equal scores, apps come first, then commands, loadouts, app results, files.
     fileprivate var tieOrder: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
-/// One row of the search bar. `id` is what running it needs: the bundle or file path, the
-/// loadout's name, or Stash's snippet id.
+/// One discoverable manifest command offered in the search bar (`palette == true`).
+struct CommandEntry: Equatable {
+    var appID: String
+    var appName: String
+    var bundlePath: String
+    var command: HUDCommand
+    /// Effective shortcut display (e.g. `"⌃⌥S"`), or nil if unbound/disabled.
+    var shortcutDisplay: String?
+}
+
+/// Target payload carried by a `.command` row or when entering inline input/confirm mode.
+struct CommandTarget: Equatable {
+    var appID: String
+    var appName: String
+    var bundlePath: String
+    var command: HUDCommand
+    var shortcutDisplay: String?
+
+    init(appID: String, appName: String, bundlePath: String, command: HUDCommand, shortcutDisplay: String?) {
+        self.appID = appID
+        self.appName = appName
+        self.bundlePath = bundlePath
+        self.command = command
+        self.shortcutDisplay = shortcutDisplay
+    }
+
+    init(entry: CommandEntry) {
+        self.init(appID: entry.appID, appName: entry.appName, bundlePath: entry.bundlePath,
+                  command: entry.command, shortcutDisplay: entry.shortcutDisplay)
+    }
+}
+
+/// Target payload carried by an `.appResult` row from a running app's `search` verb.
+struct AppResultPayload: Equatable {
+    var appID: String
+    var result: HUDSearchResult
+}
+
+/// One row of the search bar. `id` is what running it needs: the bundle or file path,
+/// `<appID>/<commandID>`, the loadout's name, or `<appID>/<result.id>`.
 struct SearchResult: Equatable, Identifiable {
     var kind: SearchKind
     var id: String
     var title: String
     var subtitle: String
     var score: Int
+    /// Custom right-side caption (e.g. `"Snippet"`, `"Image"`, `"Pad"`); defaults to `kind.label`.
+    var kindLabel: String? = nil
+    /// Owning app's `.app` bundle path (for rendering the app's icon on command/appResult rows).
+    var appBundlePath: String? = nil
+    /// Effective shortcut badge shown on `.command` rows.
+    var shortcutDisplay: String? = nil
+    /// Absolute path of an image thumbnail (`.appResult` rows declaring `image`).
+    var imagePath: String? = nil
+    /// SF Symbol name (`.appResult` rows declaring `symbol`).
+    var symbolName: String? = nil
+    /// Command details for `.command` rows.
+    var commandTarget: CommandTarget? = nil
+    /// App result details for `.appResult` rows.
+    var appResult: AppResultPayload? = nil
+    /// 0-based order within the app's reply, used to preserve app order when scores tie or are absent.
+    var sourceOrder: Int? = nil
 
-    /// Unique across kinds (a loadout and a snippet may share a name).
+    /// Unique across kinds.
     var key: String { "\(kind.rawValue):\(id)" }
+
+    /// Caption shown on the right of the row.
+    var displayKindLabel: String { kindLabel ?? kind.label }
 
     /// As `search query` reports it.
     var json: [String: Any] {
-        ["kind": kind.rawValue, "id": id, "title": title, "subtitle": subtitle, "score": score]
+        var d: [String: Any] = ["kind": kind.rawValue, "id": id, "title": title, "subtitle": subtitle, "score": score]
+        if let kindLabel { d["kindLabel"] = kindLabel }
+        if let shortcutDisplay, !shortcutDisplay.isEmpty { d["shortcut"] = shortcutDisplay }
+        if let imagePath { d["image"] = imagePath }
+        return d
     }
 }
 
@@ -56,15 +119,6 @@ struct AppEntry: Equatable {
     }
 }
 
-/// A snippet as Stash lists it (`snippets list`).
-struct SnippetHit: Equatable {
-    var id: String
-    var name: String
-    var keyword: String
-    var collection: String
-    var preview: String
-}
-
 /// A file Spotlight found by name; `lastUsed` is when you last opened it, if ever.
 struct FileHit: Equatable {
     var path: String
@@ -79,17 +133,18 @@ struct FileHit: Equatable {
 }
 
 /// Turns each source's matches into scored rows and merges them into the bar's list: apps,
-/// loadouts and snippets ranked together by score, then files below them.
+/// commands, loadouts and app-provided search results ranked together by score, then files below.
 enum SearchRanking {
     /// Rows above the files.
     static let maxRanked = 8
     /// File rows.
     static let maxFiles = 5
+    /// Neutral score assigned to app-provided results without an explicit `score` (0–1), so
+    /// strong scored matches rank above them while unscored rows keep their app's exact order.
+    static let unscoredAppResultScore = 450
 
     /// How much launching an app from the bar lifts it: more with every doubling of its count
     /// but always less than `FuzzyMatch.tierGap` (31 for one launch, 73 for 120, never 95).
-    /// Frequency orders apps within a match tier and can pass a weaker match in the next tier
-    /// up, never one two tiers up: an exact name beats a part of a name however often launched.
     static func launchBoost(_ count: Int) -> Int {
         guard count > 0 else { return 0 }
         let doublings = log2(Double(count) + 1)
@@ -119,24 +174,74 @@ enum SearchRanking {
         }).filter { r in !copies.contains(r.id) || shownCopies.insert(r.title).inserted }
     }
 
+    /// Discovered app commands with `palette == true`, matched on title, `appName + title`,
+    /// keywords, and app name (app-name-only matches are nudged slightly below an exact app hit).
+    static func commands(_ entries: [CommandEntry], query: String) -> [SearchResult] {
+        ranked(entries.compactMap { entry -> SearchResult? in
+            guard entry.command.palette else { return nil }
+            let titleScore = FuzzyMatch.score(query, entry.command.title)
+            let combinedScore = FuzzyMatch.score(query, "\(entry.appName) \(entry.command.title)")
+            let keywordScore = entry.command.keywords.compactMap { FuzzyMatch.score(query, $0) }.max()
+            let appScore = FuzzyMatch.score(query, entry.appName).map { max(1, $0 - 60) }
+            guard let best = [titleScore, combinedScore, keywordScore, appScore].compactMap({ $0 }).max() else {
+                return nil
+            }
+            let subtitle: String
+            if let help = entry.command.help, !help.isEmpty {
+                subtitle = "\(entry.appName) · \(help)"
+            } else {
+                subtitle = entry.appName
+            }
+            let target = CommandTarget(entry: entry)
+            return SearchResult(
+                kind: .command,
+                id: "\(entry.appID)/\(entry.command.id)",
+                title: entry.command.title,
+                subtitle: subtitle,
+                score: best,
+                appBundlePath: entry.bundlePath,
+                shortcutDisplay: entry.shortcutDisplay,
+                commandTarget: target)
+        })
+    }
+
     static func loadouts(_ names: [String], query: String) -> [SearchResult] {
         ranked(names.compactMap { name in
             FuzzyMatch.score(query, name).map { SearchResult(kind: .loadout, id: name, title: name, subtitle: "", score: $0) }
         })
     }
 
-    /// Stash has already filtered by the query (it may match the snippet's text, which the bar
-    /// never sees), so every hit is kept; a typed keyword ranks like an exact name.
-    static func snippets(_ hits: [SnippetHit], query: String) -> [SearchResult] {
-        let q = FuzzyMatch.fold(query).trimmingCharacters(in: .whitespaces)
-        return ranked(hits.map { hit in
-            let keyword = FuzzyMatch.fold(hit.keyword)
-            let byKeyword: Int? = keyword.isEmpty ? nil : keyword == q ? FuzzyMatch.exact : keyword.hasPrefix(q) ? 850 : nil
-            let score = [FuzzyMatch.score(query, hit.name), byKeyword].compactMap { $0 }.max() ?? 200
-            let detail = [hit.keyword, hit.collection, hit.preview].filter { !$0.isEmpty }.joined(separator: " · ")
-            return SearchResult(kind: .snippet, id: hit.id, title: hit.name.isEmpty ? hit.keyword : hit.name,
-                                subtitle: detail, score: score)
-        })
+    /// App-provided search results (`search` verb). Rows with `score` (0–1) map onto 0...1000
+    /// for cross-app ranking; rows without `score` get a uniform score and preserve app order.
+    static func appResults(_ hits: [AppSearchHit]) -> [SearchResult] {
+        hits.map { hit in
+            let row = hit.result
+            let score: Int
+            if let s = row.score {
+                score = Int((min(max(s, 0), 1) * 1000).rounded())
+            } else {
+                score = unscoredAppResultScore
+            }
+            let label: String
+            if let rawKind = row.kind, !rawKind.isEmpty {
+                label = rawKind.prefix(1).uppercased() + rawKind.dropFirst()
+            } else {
+                label = hit.provider.appName
+            }
+            let subtitle = row.subtitle ?? hit.provider.appName
+            return SearchResult(
+                kind: .appResult,
+                id: "\(hit.provider.appID)/\(row.id)",
+                title: row.title,
+                subtitle: subtitle,
+                score: score,
+                kindLabel: label,
+                appBundlePath: hit.provider.bundlePath,
+                imagePath: row.image,
+                symbolName: row.symbol,
+                appResult: AppResultPayload(appID: hit.provider.appID, result: row),
+                sourceOrder: hit.order)
+        }
     }
 
     /// Files you have opened before the ones you never have (a build's or a package's), then
@@ -154,11 +259,19 @@ enum SearchRanking {
     }
 
     static func merge(_ ranked: [SearchResult], files: [SearchResult]) -> [SearchResult] {
-        let top = ranked.sorted { a, b in
+        let top = ranked.enumerated().sorted { lhs, rhs in
+            let a = lhs.element, b = rhs.element
             if a.score != b.score { return a.score > b.score }
             if a.kind != b.kind { return a.kind.tieOrder < b.kind.tieOrder }
+            // Preserve app-provided order for equal/unscored app search results.
+            if a.kind == .appResult, let ao = a.sourceOrder, let bo = b.sourceOrder {
+                if a.appResult?.appID == b.appResult?.appID {
+                    return ao < bo
+                }
+                return lhs.offset < rhs.offset
+            }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
-        }
+        }.map(\.element)
         return Array(top.prefix(maxRanked)) + Array(files.prefix(maxFiles))
     }
 

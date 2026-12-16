@@ -1,22 +1,24 @@
 import AppKit
+import HUDKit
 import XCTest
 @testable import MacHUDCore
 
-/// Renders the search bar offscreen for review, at the size it opens: empty, and with a mixed
-/// list (apps, a loadout, a snippet, a file). Nothing is ordered on screen. Pictures go to
-/// `MACHUD_SEARCH_SNAPSHOT_DIR`; without it they are rendered and checked, and nothing is written.
+/// Renders the search bar offscreen for review, at the size it opens: empty, mixed list (apps,
+/// commands with shortcuts, loadouts, app results with thumbnails, files), inline input mode,
+/// and inline confirm mode. Nothing is ordered on screen.
 @MainActor
 final class SearchBarSnapshotTests: XCTestCase {
     private var directory: URL? {
         ProcessInfo.processInfo.environment["MACHUD_SEARCH_SNAPSHOT_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
     }
 
-    /// What typing "mes" might show: two apps (real bundles, for their icons), a loadout,
-    /// a snippet and a file.
     static let mixed: [SearchResult] = [
         SearchResult(kind: .app, id: "/System/Applications/Messages.app", title: "Messages", subtitle: "/System/Applications", score: 1016),
+        SearchResult(kind: .command, id: "xyz.machud.servershud/toggle", title: "Show servers", subtitle: "serversHUD", score: 920,
+                     appBundlePath: "/System/Applications/Utilities/Terminal.app", shortcutDisplay: "⌃⌥S"),
         SearchResult(kind: .loadout, id: "Messaging", title: "Messaging", subtitle: "", score: 894),
-        SearchResult(kind: .snippet, id: "s1", title: "Meeting notes", subtitle: "mtg · Default · ## Attendees", score: 850),
+        SearchResult(kind: .appResult, id: "xyz.machud.stash/s1", title: "Meeting notes", subtitle: "mtg · Default · ## Attendees",
+                     score: 850, kindLabel: "Snippet", symbolName: "text.quote"),
         SearchResult(kind: .app, id: "/System/Applications/Mail.app", title: "Mail", subtitle: "/System/Applications", score: 520),
         SearchResult(kind: .file, id: "/Users/me/Documents/message drafts.md", title: "message drafts.md", subtitle: "~/Documents", score: 897),
     ]
@@ -33,7 +35,26 @@ final class SearchBarSnapshotTests: XCTestCase {
     func testSnapshots() throws {
         try shot("empty", query: "", results: [])
         try shot("mixed", query: "mes", results: Self.mixed)
-        try shot("mixed-loadout-selected", query: "mes", results: Self.mixed, selection: 1)
-        try shot("mixed-file-selected", query: "mes", results: Self.mixed, selection: 4)
+        try shot("mixed-loadout-selected", query: "mes", results: Self.mixed, selection: 2)
+        try shot("mixed-file-selected", query: "mes", results: Self.mixed, selection: 5)
+
+        let inputTarget = CommandTarget(
+            appID: "xyz.machud.scratch", appName: "Scratch", bundlePath: "/System/Applications/Notes.app",
+            command: HUDCommand(id: "new-pad", title: "New Scratch pad", help: "Create a new scratch pad.",
+                                action: "new", input: .init(arg: "title", placeholder: "Pad title")),
+            shortcutDisplay: nil)
+        let inputRep = try XCTUnwrap(SearchBarSnapshot.render(query: "", results: [],
+                                                              mode: .input(inputTarget, placeholder: "Pad title"),
+                                                              inputText: "Groceries"))
+        XCTAssertEqual(inputRep.size.height, SearchBarMetrics.height(rows: 1))
+
+        let confirmTarget = CommandTarget(
+            appID: "xyz.machud.servershud", appName: "serversHUD", bundlePath: "/System/Applications/Utilities/Terminal.app",
+            command: HUDCommand(id: "kill-all", title: "Stop all servers", help: "Terminates every running server.",
+                                action: "kill-all", confirm: true),
+            shortcutDisplay: nil)
+        let confirmRep = try XCTUnwrap(SearchBarSnapshot.render(query: "", results: [],
+                                                                mode: .confirm(confirmTarget, input: nil)))
+        XCTAssertEqual(confirmRep.size.height, SearchBarMetrics.height(rows: 1))
     }
 }

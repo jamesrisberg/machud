@@ -336,22 +336,23 @@ magickHUD and serversHUD, not MacHUD panels.
 
 ## Search bar
 
-A keyboard-first bar for launching apps, finding files, inserting snippets and applying
-loadouts. A quick tap of the wheel's hotkey (`hotkeys.loadoutMenu`, within
-`hotkeys.tapMilliseconds`) opens it, as do its own hotkey (`hotkeys.search`, off unless set; it
-also closes the open bar) and `search show`. It opens centred on the screen with the pointer, with its field focused, without
-making MacHUD the active app (the app you were in stays frontmost), and closes on Esc, when it
-loses the keyboard, and before a row runs.
+A keyboard-first bar for launching apps, running family app commands, finding files, opening
+results from running apps, and applying loadouts. A quick tap of the wheel's hotkey
+(`hotkeys.loadoutMenu`, within `hotkeys.tapMilliseconds`) opens it, as do its own hotkey
+(`hotkeys.search`, off unless set; it also closes the open bar) and `search show`. It opens
+centred on the screen with the pointer, with its field focused, without making MacHUD the active
+app (the app you were in stays frontmost), and closes on Esc, when it loses the keyboard, and
+before a row runs.
 
 | Command | Args | Effect |
 | --- | --- | --- |
 | `search` (or `search state`) | | `visible`, `query` |
 | `search show` | `query=` (optional) | opens the bar with that text typed (empty without it); answers like `state` |
 | `search hide` | | closes it |
-| `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `loadout` (`id` the name), `snippet` (`id` Stash's snippet id) or `file` (`id` the path). Waits up to 2 s for Stash and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
+| `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
 | `search snapshot` | `path=<png>`, `query=` (optional, default the bar's) | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
 
-Rows, each with an icon, a title, a subtitle and its kind:
+Rows, each with an icon (or image thumbnail), a title, a subtitle and its kind:
 
 - **Apps**: the `.app` bundles in /Applications, /System/Applications and ~/Applications and
   their subfolders, plus the apps Spotlight finds in your home folder (not in ~/Library, hidden
@@ -359,18 +360,26 @@ Rows, each with an icon, a title, a subtitle and its kind:
   outside the app folders (build folders) show as one row: the one you launch most. The index
   is rebuilt in the background when the bar opens and it is over a minute old; a Spotlight
   listing that takes over 10 s is stopped, and the apps found before stay.
+- **Commands**: every usable command with `palette: true` from every discovered sibling app's
+  manifest (`machud.json`), mixed directly into results with no prefix mode, matching on title,
+  app name and `keywords`. Each row shows the app's icon and effective shortcut. Running an
+  `input` command switches the bar into an inline argument field (title chip and placeholder);
+  running a `confirm` command asks inline before executing. Running a command yields activation
+  (`NSApp.yieldActivation(to:)`) before writing the request (`origin: .palette`), launching the
+  app first if needed.
 - **Loadouts** by name: the ones the wheel offers.
-- **Snippets** from Stash: `snippets list query= limit=8` on the socket MacHUD's supervisor
-  recorded for Stash (`xyz.machud.stash`), asked only of a running Stash. The bar and
-  `search query` each keep one request out at a time (a query typed while one waits replaces
-  the one queued behind it, never the other's). No Stash, or one without
-  the verb, means no snippet rows and no error. An isolated instance asks no Stash unless
-  `MACHUD_STASH_SOCKET` names a socket.
+- **App results**: queried over the `search` verb (`q=`, `limit=8`) from every **running**
+  discovered app whose manifest declares `search`, never launching an app, with a short per-app
+  timeout (0.4 s) and at most one in-flight request per app. Rows merge progressively as each app
+  answers; rows with `score` (0–1) rank across apps, while rows without `score` preserve the app's
+  order. Rows with `image` display a downsampled thumbnail; opening a row yields activation and
+  sends `HUDSearchResult.request()`. An isolated instance queries no live apps unless
+  `apps.standardDirectories` is `false` or `MACHUD_APP_SEARCH` is set.
 - **Files**: Spotlight by name in your home folder (not ~/Library, hidden folders or
   `node_modules`, and not apps), asked once typing pauses for 0.15 s and at least two
   characters are typed. Files you have opened before come first.
 
-Apps, loadouts and snippets are ranked together, files below them (at most 8 and 5 rows). A
+Apps, commands, loadouts and app results are ranked together, files below them (at most 8 and 5 rows). A
 name matches the query whole, at its start, at a word's start (camel case counts: "hud" in
 MacHUD), by its words' initials ("vsc"), with every word of a several-word query at a word's
 start, anywhere, or letter by letter in order, best first: tiers 100 points apart, a match
@@ -383,23 +392,56 @@ real path. The first time it runs, MacHUD adds the per-app launch counts in Alfr
 (`~/Library/Application Support/Alfred/Databases/knowledge.alfdb`). Alfred's file is opened
 read-only and never written: SQLite copies it into memory as one consistent snapshot, and only a
 copy read to the end counts; otherwise, or without Alfred, it tries again next launch. An
-isolated instance reads no Alfred history unless `MACHUD_ALFRED_DB` names a database. Apps and
-loadouts are listed at once, snippets as Stash answers and files as Spotlight does; until then
+isolated instance reads no Alfred history unless `MACHUD_ALFRED_DB` names a database. Apps,
+commands and loadouts are listed at once, app results as each app answers and files as Spotlight does; until then
 the previous ones that still match stay. The top row is selected unless you moved the
 selection. While an input method is composing text, Return, Esc and the arrows are the field's.
 
 | Key | Does |
 | --- | --- |
 | ↑ ↓ | move the selection |
-| Return | app: open it (a running app comes forward); file: open it; loadout: apply; snippet: hide the bar, then ask Stash to paste it into the app you were in (`snippets insert id=`, which waits for the keyboard to reach that app; when Stash cannot paste, a toast gives its hint) |
+| Return | app: open it (a running app comes forward); command: run it (or enter inline argument input / inline confirmation); appResult: open it via `HUDSearchResult.request()`; file: open it; loadout: apply |
 | ⌘Return | app or file: reveal in Finder |
 | ⌥Return | loadout: preview |
 | ⇧Return | loadout: clear this screen and apply |
 | ⌘1 to ⌘9 | run that row as Return would |
-| Esc | close |
+| Esc | back out of inline input/confirm, or close the bar |
 
 Loadouts apply and preview as from the wheel and the menu (multi-desktop ones only while
 [Multi-desktop loadouts](#multi-desktop-loadouts-experimental) is on).
+
+## Shortcuts
+
+MacHUD owns a unified shortcut registry covering its own hotkeys (`machud/loadoutMenu`,
+`machud/dock`, `machud/search`, `machud/widgets`, `machud/menuBar`, `machud/loadout:<name>`) and
+every usable command declared in every discovered sibling app's manifest (`<app id>/<command id>`).
+Per-command overrides live in `layouts.json` under `"shortcuts": {"<app id>/<command id>": {"key", "modifiers"}}`;
+`{"key": ""}` disables a shortcut.
+
+| Command | Args | Effect |
+| --- | --- | --- |
+| `shortcuts` / `shortcuts list` | | returns `hosting` (bool), `hostFile`, and `shortcuts[] {id, owner, appID, appName, commandID, title, help?, trigger, confirm, hasInput, palette, default?, override?, effective?, display, disabled, overridden, status, clash?}`. `status` is `registered`, `preRegistered`, `awaitingAck`, `appManaged`, `clash`, `failed`, `unassigned`, or `hostingOff` |
+| `shortcuts set` | `id=<shortcut id>`, plus `hotkey=<chord>` (e.g. `control+option+s`, or empty/`none` to disable), or `key=<key>` + optional `modifiers=<comma-separated>`, or `disable=1` | validates the chord, refuses clashes against any family shortcut or known enabled macOS symbolic hotkey (such as enabled Spotlight ⌘Space), persists the override to `layouts.json`, reconciles registrations, and returns `shortcut`. Carbon succeeds even when an outside app holds a chord, so outside-app clashes are not detected |
+| `shortcuts clear` (or `reset`) | `id=<shortcut id>` | removes the override so the manifest or built-in default applies again; returns `shortcut` |
+
+Shortcut handoff (HUDKit contract 0.6):
+
+- MacHUD writes `host.json` (`MACHUD_HOST_FILE` when set) with `"hostsHotkeys": true` before
+  registering any app shortcut, and releases active holds, unregisters app shortcuts, and clears
+  `hostsHotkeys` before quitting.
+- Non-running apps (checked via `NSRunningApplication`) have their shortcuts pre-registered at
+  once. Running apps are subscribed with `events=state,widget,hotkeys` before reading `state`
+  and `hello`, and their shortcuts are registered only after `hotkeys.hasReleased` is true. If a
+  pre-registered app starts and reports no `hotkeys`, MacHUD immediately unregisters its chords
+  and lists them as `appManaged`.
+- Pressing a shortcut yields activation (`NSApp.yieldActivation(to:)`) right before writing the
+  request (after launch if the app was not running).
+- Hold commands (`trigger: "hold"`) are delivered only to already-running apps: key down sends
+  `phase=press`, key up sends `phase=release` once the press replies or 1 s passes (whichever is
+  first), and stopping hosting releases any active hold. If the app is not running at key down,
+  MacHUD launches it and sends neither phase.
+- A user-bound shortcut on a `confirm` or `input` command opens the search bar directly at that
+  command instead of running it silently.
 
 ## Menu bar
 
@@ -433,16 +475,15 @@ dropped), Hide/Park/Reveal, "<App> Settings…", and "Quit <App>" or "Launch <Ap
 one of the app's items sends `menu-invoke id= title=` to it.
 
 How the siblings know: MacHUD writes `~/Library/Application Support/MacHUD/host.json`
-(`{pid, bundleID, hostsMenus, updatedAt}`, HUDKit's `HUDMenuHost`) at launch and every 60 s,
-rewrites it when `menuBar.consumeSiblings` changes (`hostsMenus: false` brings the icons
-back), and removes it on quit. Each sibling's `HUDStatusItemPolicy` watches that file and
+(`{pid, bundleID, hostsMenus, hostsHotkeys, updatedAt}`, HUDKit's `HUDMenuHost`) at launch and every 60 s,
+rewrites it when `menuBar.consumeSiblings` or shortcut hosting changes, and removes it on quit. Each sibling's `HUDStatusItemPolicy` watches that file and
 the pid, so a crashed MacHUD gives the icons back within 5 s. An app can opt out with its
 own `menuBar.consumed` setting (see HUDKit's CONVENTIONS "Menu bar consolidation"); its
 `hello` reports `statusItem {visible, consumed, host}`.
 
 | Command | Args | Effect |
 | --- | --- | --- |
-| `menu-host` | | `consumeSiblings`, `file` (the host.json path), `hostsMenus`, `published` |
+| `menu-host` | | `consumeSiblings`, `file` (the host.json path), `hostsMenus`, `hostsHotkeys`, `published` |
 | `apps menu` | `id=<bundle id or name>` | the app's status menu, fetched now: `items[] {id, title, kind, enabled, state, keyEquivalent?, modifiers?, items?}` |
 | `apps menu-invoke` | `id=`, `item=<menu item id>`, `title=` (optional guard) | performs the item in the app; returns `item`, `title` |
 
@@ -477,7 +518,7 @@ request=1` (or the menu bar's Permissions › Request Missing Permissions…) on
 MacHUD finds MacHUD-aware apps by their `Contents/Resources/machud.json` in
 `/Applications`, `~/Applications` (and one level of subfolders) and
 `apps.searchPaths`, plus every bundle in `apps.known` (announced ones), subscribes to
-each running one's `state` and `widget` events, and registers its hover and windowed panels. Widget
+each running one's `state`, `widget` and `hotkeys` events, and registers its hover and windowed panels. Widget
 panels are widget types (see Desktop widgets), never panels, and a panel `kind` MacHUD does not
 know is skipped (never shown as windowed). An app that serves only widgets is listed, launched,
 quit, relaunched and configured like any other, without a tool dock button. It skips its own

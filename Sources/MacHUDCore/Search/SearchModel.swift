@@ -1,13 +1,24 @@
 import Foundation
+import HUDKit
 
-/// The search bar's state: the query, the ranked rows and the selection, and what the keys do.
-/// Apps and loadouts are ranked on every keystroke; Stash's snippets join when Stash answers,
-/// and Spotlight's files once typing pauses. A reply to an older query is dropped. Until the
-/// new replies come, the previous snippets and files that still match stay listed, so the
-/// list does not flicker as you type.
+/// The search bar's state: the query, ranked rows, selection, and inline command modes
+/// (`input` argument entry and `confirm` confirmation).
+///
+/// Apps, commands and loadouts are ranked on every keystroke; running apps' `search` results
+/// merge progressively as each app answers, and Spotlight's files once typing pauses. A reply
+/// to an older query is dropped. Until new replies arrive, previous rows that still match stay
+/// listed so the list does not flicker as you type.
 @MainActor
 final class SearchModel: ObservableObject {
+    enum Mode: Equatable {
+        case search
+        case input(CommandTarget, placeholder: String?)
+        case confirm(CommandTarget, input: String?)
+    }
+
+    @Published private(set) var mode: Mode = .search
     @Published private(set) var query = ""
+    @Published private(set) var inputText = ""
     @Published private(set) var results: [SearchResult] = []
     @Published private(set) var selection = 0
 
@@ -15,7 +26,7 @@ final class SearchModel: ObservableObject {
 
     /// Hides the bar; called before a row runs, so the app you were in has the keyboard back.
     var onHide: () -> Void = {}
-    /// Runs a row (launch, open, apply, insert).
+    /// Runs a row (launch, open, apply, command, app search result).
     var perform: (SearchAction) -> Void = { _ in }
     /// Counts an app launched from the bar.
     var recordLaunch: (String) -> Void = { _ in }
@@ -23,20 +34,26 @@ final class SearchModel: ObservableObject {
     var schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
     }
-    /// After `results` changes (the bar fits its height to them).
+    /// After `results` or `mode` changes (the bar fits its height and updates field chrome).
     var onResultsChange: () -> Void = {}
+    /// After `mode` transitions (so the bar updates the text field text/chip/placeholder).
+    var onModeChange: () -> Void = {}
 
     /// How long typing must pause before Spotlight is asked.
     var fileDebounce: TimeInterval = 0.15
 
     private var immediate: [SearchResult] = []
-    private var snippetHits: [SnippetHit] = []
+    private var appHitsOrder: [String] = []
+    private var appHitsByProvider: [String: [AppSearchHit]] = [:]
     private var fileHits: [FileHit] = []
     private var generation = 0
     private var fileTask: SearchCancellable?
     /// The selection was moved by hand since the last keystroke: it then stays on its row as
     /// replies arrive; otherwise it stays on the top row, the best match.
     private var chosen = false
+    /// True when opened directly into `.input`/`.confirm` via a bound shortcut (Escape hides
+    /// immediately instead of returning to `.search`).
+    private var openedDirectly = false
 
     init(engine: SearchEngine) {
         self.engine = engine
@@ -44,7 +61,20 @@ final class SearchModel: ObservableObject {
 
     var selected: SearchResult? { results.indices.contains(selection) ? results[selection] : nil }
 
+    /// Effective number of rows below the top bar for window sizing.
+    var displayRowCount: Int {
+        switch mode {
+        case .search: return results.count
+        case .input, .confirm: return 1
+        }
+    }
+
     func setQuery(_ text: String) {
+        if mode != .search {
+            mode = .search
+            openedDirectly = false
+            onModeChange()
+        }
         query = text
         chosen = false
         generation += 1
@@ -52,22 +82,27 @@ final class SearchModel: ObservableObject {
         fileTask = nil
         guard !SearchEngine.isEmpty(text) else {
             immediate = []
-            snippetHits = []
+            appHitsOrder = []
+            appHitsByProvider = [:]
             fileHits = []
             update(keepSelection: false)
             return
         }
         immediate = engine.immediate(text)
-        snippetHits = snippetHits.filter { hit in
-            [hit.name, hit.keyword].contains { FuzzyMatch.score(text, $0) != nil }
+        // Keep previous app results whose title/subtitle still match until fresh replies land.
+        for (appID, hits) in appHitsByProvider {
+            appHitsByProvider[appID] = hits.filter { hit in
+                [hit.result.title, hit.result.subtitle ?? ""].contains { FuzzyMatch.score(text, $0) != nil }
+            }
         }
         fileHits = fileHits.filter { FuzzyMatch.score(text, $0.name) != nil }
         update(keepSelection: false)
 
         let current = generation
-        engine.listSnippets(text) { [weak self] hits in
+        engine.searchApps(text) { [weak self] appID, hits in
             guard let self, self.generation == current else { return }
-            self.snippetHits = hits
+            if !self.appHitsOrder.contains(appID) { self.appHitsOrder.append(appID) }
+            self.appHitsByProvider[appID] = hits
             self.update(keepSelection: true)
         }
         schedule(fileDebounce) { [weak self] in
@@ -81,10 +116,36 @@ final class SearchModel: ObservableObject {
         }
     }
 
+    func setInputText(_ text: String) {
+        inputText = text
+    }
+
+    /// Opens the bar directly at a command (used when a bound shortcut fires for a `confirm`
+    /// or `input` command).
+    func openCommand(_ target: CommandTarget) {
+        stop()
+        openedDirectly = true
+        inputText = ""
+        if let input = target.command.input {
+            mode = .input(target, placeholder: input.placeholder)
+        } else if target.command.confirm {
+            mode = .confirm(target, input: nil)
+        } else {
+            openedDirectly = false
+            setQuery(target.command.title)
+            return
+        }
+        onModeChange()
+        onResultsChange()
+    }
+
     /// Shows `results` for `query` as they are, asking no source (snapshots).
-    func present(query: String, results: [SearchResult], selection: Int = 0) {
+    func present(query: String, results: [SearchResult], selection: Int = 0, mode: Mode = .search,
+                 inputText: String = "") {
         generation += 1
+        self.mode = mode
         self.query = query
+        self.inputText = inputText
         self.results = results
         self.selection = min(max(0, selection), max(0, results.count - 1))
     }
@@ -92,39 +153,118 @@ final class SearchModel: ObservableObject {
     /// Re-ranks; a reply arriving keeps a chosen selection on the row it was on.
     private func update(keepSelection: Bool) {
         let key = selected?.key
-        results = SearchRanking.merge(immediate + SearchRanking.snippets(snippetHits, query: query),
+        let allAppHits = appHitsOrder.flatMap { appHitsByProvider[$0] ?? [] }
+        results = SearchRanking.merge(immediate + SearchRanking.appResults(allAppHits),
                                       files: SearchRanking.files(fileHits, query: query))
         let kept = keepSelection && chosen ? key.flatMap { k in results.firstIndex { $0.key == k } } : nil
         selection = kept ?? 0
         onResultsChange()
     }
 
-
     /// Handles one of the bar's keys; true when it was the bar's (always, for these keys).
     @discardableResult
     func handle(_ command: SearchCommand) -> Bool {
-        switch command {
-        case .move(let delta):
-            selection = results.isEmpty ? 0 : min(max(0, selection + delta), results.count - 1)
-            chosen = true
-        case .run(let modifier):
-            run(row: selection, modifier)
-        case .runRow(let row):
-            run(row: row, .plain)
-        case .close:
-            onHide()
+        switch mode {
+        case .search:
+            switch command {
+            case .move(let delta):
+                selection = results.isEmpty ? 0 : min(max(0, selection + delta), results.count - 1)
+                chosen = true
+            case .run(let modifier):
+                run(row: selection, modifier)
+            case .runRow(let row):
+                run(row: row, .plain)
+            case .close:
+                onHide()
+            }
+        case .input(let target, _):
+            switch command {
+            case .run:
+                let argValue = inputText.isEmpty ? nil : inputText
+                if target.command.confirm {
+                    mode = .confirm(target, input: argValue)
+                    onModeChange()
+                    onResultsChange()
+                } else {
+                    executeAndHide(.runCommand(appID: target.appID, command: target.command, input: argValue))
+                }
+            case .close:
+                backOutOrHide()
+            case .move, .runRow:
+                break
+            }
+        case .confirm(let target, let input):
+            switch command {
+            case .run:
+                executeAndHide(.runCommand(appID: target.appID, command: target.command, input: input))
+            case .close:
+                backOutOrHide()
+            case .move, .runRow:
+                break
+            }
         }
         return true
     }
 
-    /// Hides the bar, then runs the row (the bar is gone before a snippet is pasted).
+    /// Confirm button action in `.confirm` mode.
+    func confirmNow() {
+        guard case .confirm(let target, let input) = mode else { return }
+        executeAndHide(.runCommand(appID: target.appID, command: target.command, input: input))
+    }
+
+    /// Cancel button action in `.confirm` or `.input` mode.
+    func cancelInline() {
+        backOutOrHide()
+    }
+
+    private func backOutOrHide() {
+        if openedDirectly {
+            resetMode()
+            onHide()
+        } else {
+            resetMode()
+            onModeChange()
+            onResultsChange()
+        }
+    }
+
+    private func resetMode() {
+        mode = .search
+        inputText = ""
+        openedDirectly = false
+    }
+
+    /// Hides the bar, then runs the row (or enters inline input/confirm mode for commands that
+    /// require it).
     func run(row: Int, _ modifier: SearchModifier) {
         guard results.indices.contains(row) else { return }
-        let action = SearchKeys.action(for: results[row], modifier)
+        let selectedRow = results[row]
+        if selectedRow.kind == .command, let target = selectedRow.commandTarget {
+            if let input = target.command.input {
+                openedDirectly = false
+                inputText = ""
+                mode = .input(target, placeholder: input.placeholder)
+                onModeChange()
+                onResultsChange()
+                return
+            }
+            if target.command.confirm {
+                openedDirectly = false
+                mode = .confirm(target, input: nil)
+                onModeChange()
+                onResultsChange()
+                return
+            }
+        }
+        guard let action = SearchKeys.action(for: selectedRow, modifier) else { return }
+        executeAndHide(action)
+    }
+
+    private func executeAndHide(_ action: SearchAction) {
+        resetMode()
         onHide()
         if case .launch(let path) = action { recordLaunch(path) }
-        // On the next turn of the run loop, out of the key event. A snippet needs no wait of
-        // MacHUD's: Stash's `snippets insert` waits for the keyboard to reach the app first.
+        // On the next turn of the run loop, out of the key event.
         schedule(0) { [weak self] in self?.perform(action) }
     }
 
@@ -133,5 +273,6 @@ final class SearchModel: ObservableObject {
         generation += 1
         fileTask?.cancel()
         fileTask = nil
+        resetMode()
     }
 }

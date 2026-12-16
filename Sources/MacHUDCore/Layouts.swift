@@ -245,6 +245,13 @@ struct Hotkeys: Codable, Equatable {
         return hk.key.isEmpty ? nil : hk
     }
 
+    /// Non-empty loadoutMenu hotkey in effect.
+    var effectiveLoadoutMenu: HotKey? { loadoutMenu.flatMap { $0.isNone ? nil : $0 } }
+    /// Non-empty tool dock hotkey in effect.
+    var effectiveDock: HotKey? { dock.flatMap { $0.isNone ? nil : $0 } }
+    /// Non-empty search bar hotkey in effect.
+    var effectiveSearch: HotKey? { search.flatMap { $0.isNone ? nil : $0 } }
+
     static let defaults = Hotkeys(
         loadoutMenu: HotKey(key: "space", modifiers: ["control", "option"]),
         dock: HotKey(key: "d", modifiers: ["control", "option"]))
@@ -435,6 +442,8 @@ struct Config: Codable, Equatable {
     var catalog: CatalogConfig? = nil
     /// Desktop widgets: every placed widget, on the layout grid (`grid`).
     var widgets: WidgetsConfig? = nil
+    /// Per-command shortcut overrides keyed by `"<appID>/<commandID>"`; `{"key": ""}` disables.
+    var shortcuts: [String: HotKey]? = nil
 
     /// Blank by default: the editor opens on first trigger so you draw your own.
     static let defaults = Config(gap: 0, trigger: .shift, grid: .default, layouts: [], loadouts: [],
@@ -443,11 +452,12 @@ struct Config: Codable, Equatable {
     init(gap: Double? = nil, trigger: Trigger? = nil, grid: GridSize? = nil, layouts: [Layout] = [],
          loadouts: [Loadout]? = nil, hotkeys: Hotkeys? = nil, browser: String? = nil,
          experimental: Experimental? = nil, apps: AppsConfig? = nil, menuBar: MenuBarConfig? = nil,
-         toolDock: ToolDockConfig? = nil, startupLoadout: String? = nil) {
+         toolDock: ToolDockConfig? = nil, startupLoadout: String? = nil,
+         shortcuts: [String: HotKey]? = nil) {
         self.gap = gap; self.trigger = trigger; self.grid = grid; self.layouts = layouts
         self.loadouts = loadouts; self.hotkeys = hotkeys; self.browser = browser
         self.experimental = experimental; self.apps = apps; self.menuBar = menuBar; self.toolDock = toolDock
-        self.startupLoadout = startupLoadout
+        self.startupLoadout = startupLoadout; self.shortcuts = shortcuts
     }
 
     /// Every key is optional so a minimal file such as `{"apps": {...}}` is a valid config
@@ -471,6 +481,7 @@ struct Config: Codable, Equatable {
         agentOrbPosition = (try? c.decode(AgentOrbPosition.self, forKey: .agentOrbPosition)) ?? .floating
         catalog = try c.decodeIfPresent(CatalogConfig.self, forKey: .catalog)
         widgets = try c.decodeIfPresent(WidgetsConfig.self, forKey: .widgets)
+        shortcuts = try c.decodeIfPresent([String: HotKey].self, forKey: .shortcuts)
     }
 }
 

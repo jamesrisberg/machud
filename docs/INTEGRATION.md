@@ -168,3 +168,11 @@ Calendar widgets are served by calHUD (`xyz.machud.calhud`, widget type `calenda
 its `main` hover panel. Saved calendar widget records normalize their provider to calHUD while
 retaining instance IDs, placement and settings, including widgets saved in HUD loadouts.
 widgetHUD provides clock and weather widgets.
+
+## Shortcuts and app search
+
+MacHUD coordinates sibling shortcuts through `host.json` (`hostsHotkeys: true`) and subscribes to
+each running app's `hotkeys` event before reading `state`/`hello`. Isolated instances must set
+`MACHUD_HOST_FILE` (or `MACHUD_CONFIG`, which places `host.json` beside it) and `MACHUD_NO_HOTKEYS=1`
+so they do not take over the live family apps' shortcuts. Running apps that declare `search` in
+their manifest answer the `search` verb with rows MacHUD merges into the search bar.
