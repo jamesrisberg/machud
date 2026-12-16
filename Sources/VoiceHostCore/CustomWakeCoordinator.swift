@@ -17,6 +17,7 @@ final class CustomWakeCoordinator {
     private let builtInModels: [WakePhraseModel]
     private let isKokoroInstalled: () -> Bool
     private let isFeaturesInstalled: () -> Bool
+    private let blockedAudioDirectories: [URL]
 
     /// Fired whenever the set of wake models or enrolment counts changes.
     /// `reloadActive` is true when training finished so an active listener reloads new weights.
@@ -24,12 +25,21 @@ final class CustomWakeCoordinator {
     /// Fired whenever the background training status changes.
     var onTrainingChanged: ((WakeTrainingStatus) -> Void)?
 
+    nonisolated static func defaultBlockedAudioDirectories() -> [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [
+            home.appendingPathComponent(".config/speakfree/recordings", isDirectory: true),
+            home.appendingPathComponent("Library/Application Support/MacHUD/Voice/History", isDirectory: true),
+        ]
+    }
+
     init(
         modelsRoot: URL,
         builtInModels: [WakePhraseModel],
         trainer: WakeTrainingDriving,
         isKokoroInstalled: @escaping () -> Bool,
-        isFeaturesInstalled: @escaping () -> Bool
+        isFeaturesInstalled: @escaping () -> Bool,
+        extraBlockedAudioDirectories: [URL] = []
     ) {
         self.modelsRoot = modelsRoot
         self.store = CustomWakeStore(modelsRoot: modelsRoot)
@@ -37,12 +47,17 @@ final class CustomWakeCoordinator {
         self.trainer = trainer
         self.isKokoroInstalled = isKokoroInstalled
         self.isFeaturesInstalled = isFeaturesInstalled
+        self.blockedAudioDirectories = Self.defaultBlockedAudioDirectories() + extraBlockedAudioDirectories
         self.trainer.onChange = { [weak self] status in
             self?.handleTrainingChange(status)
         }
     }
 
     var trainingStatus: WakeTrainingStatus { trainer.status }
+
+    func shutDown(timeout: TimeInterval = 0.5) {
+        trainer.shutDownAndWait(timeout: timeout)
+    }
 
     /// Full ordered wake phrase catalog: `"Hey Computer"` preset, user custom models, then built-ins.
     func allWakeModels() -> [WakePhraseModel] {
@@ -75,7 +90,7 @@ final class CustomWakeCoordinator {
 
     func advice(for phrase: String) -> [String: Any] {
         let advice = WakePhraseAdvice.assess(phrase)
-        let id = resolvedID(forPhrase: phrase, requestedID: nil)
+        let id = defaultID(forPhrase: phrase)
         let clips = store.listEnrollments(forID: id).map(\.lastPathComponent)
         return [
             "phrase": phrase,
@@ -99,7 +114,11 @@ final class CustomWakeCoordinator {
         guard advice.isValid else {
             return .failure(CommandError(message: advice.warnings.first ?? "Enter a valid wake phrase."))
         }
-        let targetID = resolvedID(forPhrase: trimmed, requestedID: requestedID)
+        let targetID: String
+        switch validatedTargetID(forPhrase: trimmed, requestedID: requestedID) {
+        case .success(let resolved): targetID = resolved
+        case .failure(let error): return .failure(error)
+        }
         if builtInModels.contains(where: { $0.id == targetID }) {
             return .failure(CommandError(message: "“\(targetID)” is a built-in wake model and cannot be overwritten."))
         }
@@ -130,17 +149,22 @@ final class CustomWakeCoordinator {
         guard advice.isValid else {
             return .failure(CommandError(message: advice.warnings.first ?? "Enter a valid wake phrase."))
         }
+        let targetID: String
+        switch validatedTargetID(forPhrase: trimmed, requestedID: requestedID) {
+        case .success(let resolved): targetID = resolved
+        case .failure(let error): return .failure(error)
+        }
         guard sourcePath.hasPrefix("/") else {
             return .failure(CommandError(message: "Enrollment path must be an absolute path to a WAV file."))
         }
-        let resolvedSource = URL(fileURLWithPath: sourcePath).standardizedFileURL.resolvingSymlinksInPath()
-        guard !Self.isDisallowedAudioSource(resolvedSource) else {
+        let rawURL = URL(fileURLWithPath: sourcePath)
+        guard !Self.isDisallowedAudioSource(rawURL, blockedDirectories: blockedAudioDirectories) else {
             return .failure(CommandError(message: "Private dictation recordings cannot be imported as wake enrollments."))
         }
+        let resolvedSource = rawURL.standardizedFileURL.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: resolvedSource.path) else {
             return .failure(CommandError(message: "Audio file not found at \(sourcePath)."))
         }
-        let targetID = resolvedID(forPhrase: trimmed, requestedID: requestedID)
         if builtInModels.contains(where: { $0.id == targetID }) {
             return .failure(CommandError(message: "Built-in model \(targetID) does not accept voice enrollments."))
         }
@@ -163,19 +187,21 @@ final class CustomWakeCoordinator {
     }
 
     func deleteEnrollments(id: String) -> Result<[String: Any], CommandError> {
-        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanID.isEmpty else {
-            return .failure(CommandError(message: "wake delete-recordings needs id=."))
+        guard let validID = validateExplicitID(id, verb: "wake delete-recordings") else {
+            return .failure(CommandError(message: invalidIDMessage(id)))
         }
-        guard !builtInModels.contains(where: { $0.id == cleanID }) else {
-            return .failure(CommandError(message: "Built-in model \(cleanID) has no voice enrollments."))
+        guard !builtInModels.contains(where: { $0.id == validID }) else {
+            return .failure(CommandError(message: "Built-in model \(validID) has no voice enrollments."))
+        }
+        if trainer.status.isRunning, trainer.status.id == validID {
+            return .failure(CommandError(message: "Cancel training before deleting recordings for \(validID)."))
         }
         do {
-            try store.deleteEnrollments(forID: cleanID)
+            try store.deleteEnrollments(forID: validID)
             let updated = allWakeModels()
             onModelsChanged?(updated, false)
             return .success([
-                "id": cleanID,
+                "id": validID,
                 "enrollmentCount": 0,
                 "models": updated.map(\.json),
             ])
@@ -185,22 +211,21 @@ final class CustomWakeCoordinator {
     }
 
     func deleteModel(id: String) -> Result<[String: Any], CommandError> {
-        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanID.isEmpty else {
-            return .failure(CommandError(message: "wake delete needs id=."))
+        guard let validID = validateExplicitID(id, verb: "wake delete") else {
+            return .failure(CommandError(message: invalidIDMessage(id)))
         }
-        guard !builtInModels.contains(where: { $0.id == cleanID }) else {
-            return .failure(CommandError(message: "Built-in model \(cleanID) cannot be deleted."))
+        guard !builtInModels.contains(where: { $0.id == validID }) else {
+            return .failure(CommandError(message: "Built-in model \(validID) cannot be deleted."))
         }
-        if trainer.status.isRunning, trainer.status.id == cleanID {
-            return .failure(CommandError(message: "Cancel training before deleting \(cleanID)."))
+        if trainer.status.isRunning, trainer.status.id == validID {
+            return .failure(CommandError(message: "Cancel training before deleting \(validID)."))
         }
         do {
-            try store.deleteModel(forID: cleanID)
+            try store.deleteModel(forID: validID)
             let updated = allWakeModels()
             onModelsChanged?(updated, false)
             return .success([
-                "id": cleanID,
+                "id": validID,
                 "deleted": true,
                 "models": updated.map(\.json),
             ])
@@ -218,15 +243,29 @@ final class CustomWakeCoordinator {
         onTrainingChanged?(status)
     }
 
-    private func resolvedID(forPhrase phrase: String, requestedID: String?) -> String {
-        if let requestedID {
-            let clean = requestedID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !clean.isEmpty { return clean }
-        }
+    private func defaultID(forPhrase phrase: String) -> String {
         if TriggerPhrase.normalize(phrase) == TriggerPhrase.normalize(WakeModels.heyComputerPhrase) {
             return WakeModels.heyComputerID
         }
         return CustomWakeStore.id(forPhrase: phrase)
+    }
+
+    private func validatedTargetID(forPhrase phrase: String, requestedID: String?) -> Result<String, CommandError> {
+        if let requestedID {
+            guard CustomWakeStore.isValidID(requestedID) else {
+                return .failure(CommandError(message: invalidIDMessage(requestedID)))
+            }
+            return .success(requestedID)
+        }
+        return .success(defaultID(forPhrase: phrase))
+    }
+
+    private func validateExplicitID(_ id: String, verb: String) -> String? {
+        CustomWakeStore.isValidID(id) ? id : nil
+    }
+
+    private func invalidIDMessage(_ id: String) -> String {
+        "Invalid wake model id “\(id)”. Use lowercase letters, digits, hyphens, or underscores."
     }
 
     private func weightsSize(forID id: String) -> Int64 {
@@ -235,15 +274,29 @@ final class CustomWakeCoordinator {
         return Int64(values?.fileSize ?? 0)
     }
 
-    /// Blocks importing from private dictation recording directories (`~/.config/speakfree/recordings`
-    /// or `~/Library/Application Support/MacHUD/Voice/History`).
-    static func isDisallowedAudioSource(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let blockedPrefixes = [
-            home + "/.config/speakfree/recordings",
-            home + "/Library/Application Support/MacHUD/Voice/History",
-        ]
-        return blockedPrefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
+    /// Blocks importing from private dictation recording directories (`~/.config/speakfree/recordings`,
+    /// `~/Library/Application Support/MacHUD/Voice/History`, and any configured overrides).
+    /// Checks both standardized and symlink-resolved forms case-insensitively on macOS.
+    static func isDisallowedAudioSource(_ url: URL, blockedDirectories: [URL] = defaultBlockedAudioDirectories()) -> Bool {
+        func variants(of candidate: URL) -> [String] {
+            let std = candidate.standardizedFileURL
+            let resolved = std.resolvingSymlinksInPath()
+            let parentResolved = std.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appendingPathComponent(std.lastPathComponent)
+            return [std.path, resolved.path, parentResolved.path].map { path in
+                let trimmed = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+                return trimmed.lowercased()
+            }
+        }
+        let sourcePaths = Set(variants(of: url))
+        let blockedPrefixes = Set(blockedDirectories.flatMap { variants(of: $0) })
+        for source in sourcePaths {
+            for prefix in blockedPrefixes {
+                if source == prefix || source.hasPrefix(prefix + "/") {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }

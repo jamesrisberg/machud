@@ -314,4 +314,45 @@ final class WakeEnrollmentTests: XCTestCase {
         XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "add-enrollment": "1", "phrase": "Hey Lantern", "path": "relative.wav"]))
         XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "delete": "1"]))
     }
+
+    func testDisconnectedSettingsModelAlwaysCallsCompletionAndCleansTempEnrollmentWAV() throws {
+        // Detached settings model with services == nil.
+        let detached = VoiceSettingsModel()
+        var trainErr: String?
+        detached.trainWakePhrase(phrase: "Hey Lantern") { trainErr = $0 }
+        XCTAssertNotNil(trainErr)
+
+        var delRecErr: String?
+        detached.deleteWakeRecordings(id: "hey-lantern") { delRecErr = $0 }
+        XCTAssertNotNil(delRecErr)
+
+        var delModelErr: String?
+        detached.deleteWakeModel(id: "hey-lantern") { delModelErr = $0 }
+        XCTAssertNotNil(delModelErr)
+
+        // Enrollment model recording when services drops mid-flight must delete temp WAV and clear savingSample.
+        supervisor.start()
+        let liveSettings = voice.settingsModel
+        XCTAssertTrue(spin(until: { liveSettings.status == .ready }))
+        let fakeRecorder = FakeEnrollmentRecorder()
+        let enrollment = WakeEnrollmentModel(settingsModel: liveSettings, makeRecorder: { fakeRecorder })
+        enrollment.updatePhrase("Hey Lantern")
+        XCTAssertTrue(spin(until: { enrollment.advice?.isValid == true }))
+
+        let tmpDir = FileManager.default.temporaryDirectory
+        let beforeTemp = Set((try? FileManager.default.contentsOfDirectory(atPath: tmpDir.path)) ?? [])
+            .filter { $0.hasPrefix("machud-wake-enroll-") }
+
+        enrollment.startRecording()
+        liveSettings.services = nil
+        var finishedWithResult: Bool?
+        enrollment.stopRecordingAndSave { finishedWithResult = $0 }
+        XCTAssertEqual(finishedWithResult, false)
+        XCTAssertFalse(enrollment.savingSample, "savingSample must never stay stuck true")
+        XCTAssertNotNil(enrollment.errorMessage)
+
+        let afterTemp = Set((try? FileManager.default.contentsOfDirectory(atPath: tmpDir.path)) ?? [])
+            .filter { $0.hasPrefix("machud-wake-enroll-") }
+        XCTAssertEqual(afterTemp, beforeTemp, "temporary enrollment WAV must always be cleaned up")
+    }
 }

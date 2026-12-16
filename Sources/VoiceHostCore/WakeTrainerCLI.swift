@@ -189,7 +189,7 @@ public enum WakeTrainerCLI {
         let line = encodeEvent(event) + "\n"
         stdoutLock.lock()
         if let data = line.data(using: .utf8) {
-            FileHandle.standardOutput.write(data)
+            try? FileHandle.standardOutput.write(contentsOf: data)
         }
         fflush(stdout)
         stdoutLock.unlock()
@@ -275,6 +275,16 @@ public enum WakeTrainerCLI {
         sigInt.setEventHandler { task.cancel() }
         sigTerm.resume()
         sigInt.resume()
+
+        // If launched by MacHUDVoice with a parent stdin pipe, cancel on EOF so a SIGKILL of
+        // the parent never orphans a background trainer process.
+        if isatty(STDIN_FILENO) == 0 {
+            Thread.detachNewThread {
+                var buf = [UInt8](repeating: 0, count: 64)
+                while read(STDIN_FILENO, &buf, buf.count) > 0 {}
+                task.cancel()
+            }
+        }
 
         doneSemaphore.wait()
         sigTerm.cancel()

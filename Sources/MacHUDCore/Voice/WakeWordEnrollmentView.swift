@@ -23,6 +23,12 @@ final class MicrophoneEnrollmentRecorder: WakeEnrollmentRecording {
         var errorDescription: String? { "Could not start the microphone for voice enrolment." }
     }
 
+    struct MicrophonePermissionPending: LocalizedError {
+        var errorDescription: String? {
+            "macOS is asking for Microphone access. Allow it, then click Record sample again."
+        }
+    }
+
     struct MicrophoneDenied: LocalizedError {
         var errorDescription: String? {
             "MacHUD cannot use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
@@ -45,9 +51,9 @@ final class MicrophoneEnrollmentRecorder: WakeEnrollmentRecording {
         case .authorized:
             break
         case .notDetermined:
-            // Prompt asynchronously and ask the user to click Record again once granted.
+            // Prompt asynchronously and let the user retry once permission is granted.
             AVCaptureDevice.requestAccess(for: .audio) { _ in }
-            throw MicrophoneDenied()
+            throw MicrophonePermissionPending()
         default:
             throw MicrophoneDenied()
         }
@@ -220,7 +226,7 @@ final class WakeEnrollmentModel: ObservableObject {
 
     var enrollmentCount: Int {
         if let matching = settingsModel.wakePhrases.first(where: { $0.id == targetID }) {
-            return max(matching.enrollmentCount, advice?.enrollmentCount ?? 0)
+            return matching.enrollmentCount
         }
         return advice?.enrollmentCount ?? 0
     }
@@ -315,8 +321,18 @@ final class WakeEnrollmentModel: ObservableObject {
         let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("machud-wake-enroll-\(UUID().uuidString).wav")
         do {
-            try WakeEnrollmentWAV.encodePCM16(samples).write(to: tmpURL, options: .atomic)
+            let wavData = WakeEnrollmentWAV.encodePCM16(samples)
+            let created = FileManager.default.createFile(
+                atPath: tmpURL.path,
+                contents: wavData,
+                attributes: [.posixPermissions: 0o600]
+            )
+            if !created {
+                try wavData.write(to: tmpURL, options: .atomic)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
         } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
             errorMessage = "Could not prepare sample audio: \(error.localizedDescription)"
             completion?(false)
             return
@@ -326,6 +342,7 @@ final class WakeEnrollmentModel: ObservableObject {
         let targetPhrase = trimmedPhrase
         let id = targetID.isEmpty ? nil : targetID
         settingsModel.addWakeEnrollment(phrase: targetPhrase, id: id, wavURL: tmpURL) { [weak self] result in
+            // Always remove the temporary WAV even if `self` or `settingsModel` was deallocated.
             try? FileManager.default.removeItem(at: tmpURL)
             guard let self else { completion?(false); return }
             self.savingSample = false
@@ -554,7 +571,7 @@ struct WakeWordEnrollmentView: View {
                             }
                             .frame(maxWidth: 200)
                         } else {
-                            Button("Download wake features (\(settingsModel.wakeFeatures?.size ?? "1.9 MB"))") {
+                            Button("Download wake features (\(settingsModel.wakeFeatures?.size ?? "2.4 MB"))") {
                                 settingsModel.downloadWakeFeatures()
                             }
                         }

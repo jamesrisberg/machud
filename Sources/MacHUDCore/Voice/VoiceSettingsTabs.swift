@@ -410,18 +410,23 @@ final class VoiceSettingsModel: ObservableObject {
     /// Starts low-priority on-Mac training for a custom wake phrase or trainable preset.
     func trainWakePhrase(phrase: String, id: String? = nil, isPreset: Bool? = nil,
                          completion: ((String?) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
         var args = ["action": "train", "phrase": phrase]
         if let id, !id.isEmpty { args["id"] = id }
         if let isPreset { args["preset"] = isPreset ? "true" : "false" }
-        services?.perform(.forward("wake", args)) { [weak self] reply in
-            guard let self else { return }
+        services.perform(.forward("wake", args)) { [weak self] reply in
             if reply["ok"] as? Bool == true {
-                self.lastError = nil
-                self.modelsChanged(reply)
+                self?.lastError = nil
+                self?.modelsChanged(reply)
                 completion?(nil)
             } else {
                 let err = reply["error"] as? String ?? "wake training failed"
-                self.lastError = err
+                self?.lastError = err
                 completion?(err)
             }
         }
@@ -429,7 +434,8 @@ final class VoiceSettingsModel: ObservableObject {
 
     /// Cancels an active background wake-word training job.
     func cancelWakeTraining(completion: (() -> Void)? = nil) {
-        services?.perform(.forward("wake", ["action": "cancel"])) { [weak self] reply in
+        guard let services else { completion?(); return }
+        services.perform(.forward("wake", ["action": "cancel"])) { [weak self] reply in
             if reply["ok"] as? Bool == true { self?.modelsChanged(reply) }
             completion?()
         }
@@ -438,18 +444,24 @@ final class VoiceSettingsModel: ObservableObject {
     /// Imports a recorded WAV file as a local enrolment clip for `phrase`.
     func addWakeEnrollment(phrase: String, id: String? = nil, wavURL: URL,
                            completion: ((Result<Int, Error>) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(.failure(NSError(domain: "MacHUD.Wake", code: 1,
+                                         userInfo: [NSLocalizedDescriptionKey: err])))
+            return
+        }
         var args = ["action": "add-enrollment", "phrase": phrase, "path": wavURL.path]
         if let id, !id.isEmpty { args["id"] = id }
-        services?.perform(.forward("wake", args)) { [weak self] reply in
-            guard let self else { return }
+        services.perform(.forward("wake", args)) { [weak self] reply in
             if reply["ok"] as? Bool == true {
-                self.lastError = nil
-                self.modelsChanged(reply)
+                self?.lastError = nil
+                self?.modelsChanged(reply)
                 let count = (reply["enrollmentCount"] as? NSNumber)?.intValue ?? 0
                 completion?(.success(count))
             } else {
                 let err = reply["error"] as? String ?? "could not save voice sample"
-                self.lastError = err
+                self?.lastError = err
                 completion?(.failure(NSError(domain: "MacHUD.Wake", code: 1,
                                              userInfo: [NSLocalizedDescriptionKey: err])))
             }
@@ -458,15 +470,20 @@ final class VoiceSettingsModel: ObservableObject {
 
     /// Deletes local enrolment recordings for `id` while preserving any trained model weights.
     func deleteWakeRecordings(id: String, completion: ((String?) -> Void)? = nil) {
-        services?.perform(.forward("wake", ["action": "delete-recordings", "id": id])) { [weak self] reply in
-            guard let self else { return }
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
+        services.perform(.forward("wake", ["action": "delete-recordings", "id": id])) { [weak self] reply in
             if reply["ok"] as? Bool == true {
-                self.lastError = nil
-                self.modelsChanged(reply)
+                self?.lastError = nil
+                self?.modelsChanged(reply)
                 completion?(nil)
             } else {
                 let err = reply["error"] as? String ?? "could not delete recordings"
-                self.lastError = err
+                self?.lastError = err
                 completion?(err)
             }
         }
@@ -474,15 +491,20 @@ final class VoiceSettingsModel: ObservableObject {
 
     /// Deletes a custom wake model (or resets a trained preset).
     func deleteWakeModel(id: String, completion: ((String?) -> Void)? = nil) {
-        services?.perform(.forward("wake", ["action": "delete", "id": id])) { [weak self] reply in
-            guard let self else { return }
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
+        services.perform(.forward("wake", ["action": "delete", "id": id])) { [weak self] reply in
             if reply["ok"] as? Bool == true {
-                self.lastError = nil
-                self.modelsChanged(reply)
+                self?.lastError = nil
+                self?.modelsChanged(reply)
                 completion?(nil)
             } else {
                 let err = reply["error"] as? String ?? "could not delete wake word"
-                self.lastError = err
+                self?.lastError = err
                 completion?(err)
             }
         }
@@ -763,6 +785,7 @@ struct WakePhraseRows: View {
                     Button("Delete recordings (\(chosen.enrollmentCount))") {
                         model.deleteWakeRecordings(id: chosen.id)
                     }
+                    .disabled(model.wakeTraining.isRunning)
                 }
                 if chosen.kind == "custom", chosen.canDelete {
                     Button("Delete", role: .destructive) {
@@ -840,7 +863,7 @@ struct WakePhraseRows: View {
                     Text("Downloading wake features (\(Int((model.wakeFeatures?.progress ?? 0) * 100))%)…")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Button("Download wake features (\(model.wakeFeatures?.size ?? "1.9 MB"))") {
+                    Button("Download wake features (\(model.wakeFeatures?.size ?? "2.4 MB"))") {
                         model.downloadWakeFeatures()
                     }
                     .controlSize(.small)

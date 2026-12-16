@@ -74,12 +74,19 @@ final class VoiceHost {
                                                                     directory: model.directory(in: modelsRoot)))
         }
         self.builtInWakeModels = builtInWake
+        var extraBlockedDirs: [URL] = [
+            environment.speakFreeConfigDirectory.appendingPathComponent("recordings", isDirectory: true),
+        ]
+        if let historyDir = environment.historyDirectory {
+            extraBlockedDirs.append(historyDir)
+        }
         let customWake = CustomWakeCoordinator(
             modelsRoot: modelsRoot,
             builtInModels: builtInWake,
             trainer: SubprocessWakeTrainingRunner(),
             isKokoroInstalled: { kokoroStore.status.installed },
-            isFeaturesInstalled: { featuresStore.status.installed }
+            isFeaturesInstalled: { featuresStore.status.installed },
+            extraBlockedAudioDirectories: extraBlockedDirs
         )
         self.customWake = customWake
         let wakeModels = customWake.allWakeModels()
@@ -177,7 +184,7 @@ final class VoiceHost {
     /// Journals the takes still in flight as cancelled, throws away a take being recorded, saves
     /// the conversation, stops the socket and the brain, then exits.
     func shutDown() -> Never {
-        _ = customWake.cancelTraining()
+        customWake.shutDown(timeout: 0.5)
         controller.prepareToQuit()
         dictation.cancel()
         controller.flushConversation()

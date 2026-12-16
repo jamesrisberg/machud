@@ -401,4 +401,140 @@ final class CustomWakeHostTests: XCTestCase {
         confirmer.answer(.success("hey lantern what time is it"))
         XCTAssertEqual(dictation.starts, [.caller])
     }
+
+    // MARK: - Review Security & Supervision Regressions
+
+    func testCoordinatorRejectsTraversalIDsAndSymlinkBypassToBlockedDirectories() throws {
+        // Seed a `custom` model and `hey-computer` so we can prove traversal never touches them.
+        _ = try writeTinyWeights(id: "custom", phrase: "Hey Custom")
+        _ = try writeTinyWeights(id: WakeModels.heyComputerID, phrase: "Hey Computer", isPreset: true)
+
+        let customHistory = root.appendingPathComponent("CustomHistory", isDirectory: true)
+        let customSpeakFreeRec = root.appendingPathComponent("CustomSpeakFree/recordings", isDirectory: true)
+        try FileManager.default.createDirectory(at: customHistory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: customSpeakFreeRec, withIntermediateDirectories: true)
+
+        let guarded = CustomWakeCoordinator(
+            modelsRoot: modelsRoot,
+            builtInModels: [WakePhraseModel(model: WakeModels.heyJarvis, store: jarvis)],
+            trainer: trainer,
+            isKokoroInstalled: { true },
+            isFeaturesInstalled: { true },
+            extraBlockedAudioDirectories: [customHistory, customSpeakFreeRec]
+        )
+
+        let sampleURL = try writeSampleWAV()
+        for badID in ["..", "../", "../hey-jarvis", "../hey-computer", "../../etc", "a/b", ".hidden"] {
+            if case .success = guarded.startTraining(phrase: "Hey Lantern", id: badID) {
+                XCTFail("startTraining should reject \(badID)")
+            }
+            if case .success = guarded.addEnrollment(phrase: "Hey Lantern", id: badID, sourcePath: sampleURL.path) {
+                XCTFail("addEnrollment should reject \(badID)")
+            }
+            if case .success = guarded.deleteEnrollments(id: badID) {
+                XCTFail("deleteEnrollments should reject \(badID)")
+            }
+            if case .success = guarded.deleteModel(id: badID) {
+                XCTFail("deleteModel should reject \(badID)")
+            }
+        }
+        // Existing models remain completely untouched.
+        XCTAssertNotNil(guarded.store.loadRecord(id: "custom"))
+        XCTAssertNotNil(guarded.store.loadRecord(id: WakeModels.heyComputerID))
+
+        // Symlink bypass and case-variant bypass against configured blocked directories.
+        let secretWav = customSpeakFreeRec.appendingPathComponent("private.wav")
+        try FileManager.default.copyItem(at: sampleURL, to: secretWav)
+        let symlinkWav = root.appendingPathComponent("innocent-link.wav")
+        try FileManager.default.createSymbolicLink(at: symlinkWav, withDestinationURL: secretWav)
+
+        if case .success = guarded.addEnrollment(phrase: "Hey Lantern", id: "hey-lantern", sourcePath: secretWav.path) {
+            XCTFail("direct custom SpeakFree recording must be refused")
+        }
+        if case .success = guarded.addEnrollment(phrase: "Hey Lantern", id: "hey-lantern", sourcePath: symlinkWav.path) {
+            XCTFail("symlink pointing into blocked recordings directory must be refused")
+        }
+        let historyWav = customHistory.appendingPathComponent("take.wav")
+        try FileManager.default.copyItem(at: sampleURL, to: historyWav)
+        let upperHistoryPath = historyWav.path.replacingOccurrences(of: "CustomHistory", with: "CUSTOMHISTORY")
+        XCTAssertTrue(CustomWakeCoordinator.isDisallowedAudioSource(
+            URL(fileURLWithPath: upperHistoryPath),
+            blockedDirectories: [customHistory]
+        ))
+    }
+
+    private func spinMain(until ready: () -> Bool, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !ready(), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        return ready()
+    }
+
+    func testSubprocessRunnerStreamsPartialChunksDropsOversizedLinesAndCompletes() {
+        let script = """
+        printf '{"event":"progress","phase":"synthesizingPositives",'
+        printf '"progress":0.42,"message":"Halfway"}\\n'
+        python3 -c 'import sys; sys.stdout.write("X" * 2048 + "\\n")' 2>/dev/null || printf '%02048d\\n' 0
+        printf '{"event":"done","id":"hey-lantern","phrase":"Hey Lantern","progress":1.0,"message":"Done"}\\n'
+        """
+        let runner = SubprocessWakeTrainingRunner(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            buildArguments: { _, _, _, _ in ["-c", script] },
+            maxLineBytes: 512
+        )
+        var seenPhases: [String] = []
+        runner.onChange = { status in
+            if let phase = status.phase { seenPhases.append(phase) }
+        }
+        XCTAssertNil(runner.start(phrase: "Hey Lantern", id: "hey-lantern", isPreset: false, modelsRoot: modelsRoot))
+        XCTAssertTrue(spinMain(until: { runner.status.state == .completed && !runner.hasLiveProcess }))
+        XCTAssertTrue(seenPhases.contains("synthesizingPositives"))
+        XCTAssertEqual(runner.status.progress, 1.0)
+        XCTAssertEqual(runner.status.id, "hey-lantern")
+    }
+
+    func testSubprocessRunnerReportsNonZeroExitFailure() {
+        let runner = SubprocessWakeTrainingRunner(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            buildArguments: { _, _, _, _ in ["-c", "exit 7"] }
+        )
+        XCTAssertNil(runner.start(phrase: "Hey Lantern", id: "hey-lantern", isPreset: false, modelsRoot: modelsRoot))
+        XCTAssertTrue(spinMain(until: { runner.status.state == .failed && !runner.hasLiveProcess }))
+        XCTAssertTrue(runner.status.error?.contains("7") == true)
+    }
+
+    func testSubprocessRunnerPreventsOverlapAndEscalatesSigtermToSigkill() {
+        // Child traps SIGTERM so only SIGKILL escalation ends it.
+        let trapScript = "trap '' TERM; while true; do sleep 1; done"
+        let runner = SubprocessWakeTrainingRunner(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            buildArguments: { _, _, _, _ in ["-c", trapScript] },
+            killGracePeriod: 0.25
+        )
+        XCTAssertNil(runner.start(phrase: "Hey Lantern", id: "hey-lantern", isPreset: false, modelsRoot: modelsRoot))
+        // Give the shell a moment to install its SIGTERM trap.
+        _ = spinMain(until: { false }, timeout: 0.08)
+
+        runner.cancel()
+        XCTAssertEqual(runner.status.state, .cancelled)
+        // Overlapping start while cancelled child is still shutting down must be refused.
+        let overlapErr = runner.start(phrase: "Hey Computer", id: "hey-computer", isPreset: true, modelsRoot: modelsRoot)
+        XCTAssertNotNil(overlapErr)
+
+        // SIGKILL escalation terminates the trapped child promptly.
+        XCTAssertTrue(spinMain(until: { !runner.hasLiveProcess }, timeout: 3.0))
+    }
+
+    func testSubprocessRunnerShutDownAndWaitKillsTrappingChild() {
+        let trapScript = "trap '' TERM; while true; do sleep 1; done"
+        let runner = SubprocessWakeTrainingRunner(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            buildArguments: { _, _, _, _ in ["-c", trapScript] }
+        )
+        XCTAssertNil(runner.start(phrase: "Hey Lantern", id: "hey-lantern", isPreset: false, modelsRoot: modelsRoot))
+        _ = spinMain(until: { false }, timeout: 0.08)
+        runner.shutDownAndWait(timeout: 0.1)
+        XCTAssertFalse(runner.hasLiveProcess)
+    }
 }
