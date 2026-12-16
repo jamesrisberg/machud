@@ -56,8 +56,22 @@ final class MacHUDSettings {
                 + "off, a loadout is the screen in front of you."),
     ])
 
+    /// Legacy chord text-field keys hidden from the General page UI (owned by Shortcuts),
+    /// kept in `schema` so `settings get/set hotkeys.*` continues to work over the socket.
+    static let hiddenInGeneralUI: Set<String> = ["hotkeys.loadoutMenu", "hotkeys.dock", "hotkeys.search"]
+
+    /// Maps `settings set hotkeys.*` keys to their `ShortcutRegistry` entry IDs for clash checking.
+    static let hotKeyEntryIDs: [String: String] = [
+        "hotkeys.loadoutMenu": ShortcutRegistry.MacHUDID.loadoutMenu,
+        "hotkeys.dock": ShortcutRegistry.MacHUDID.dock,
+        "hotkeys.search": ShortcutRegistry.MacHUDID.search,
+    ]
+
     private let store: LayoutStore
     private weak var parking: ParkingController?
+    /// Wired to `ShortcutRegistry.clash(for:excluding:)` so `settings set hotkeys.*` refuses
+    /// family and system clashes consistently with the `shortcuts` verb and UI.
+    var clashCheck: ((HUDHotKey, Set<String>) -> ShortcutClash?)?
 
     init(store: LayoutStore, parking: ParkingController?) {
         self.store = store
@@ -77,10 +91,43 @@ final class MacHUDSettings {
                 throw HUDControlError.invalid("\(key): \(problem)")
             }
         }
+        if let clashError = Self.validateHotKeyClashes(parsed: parsed, clashCheck: clashCheck) {
+            throw HUDControlError.invalid(clashError)
+        }
         if let enabled = parsed["enabled"]?.boolValue { store.enabled = enabled }
         if let orbs = parsed["orbsHidden"]?.boolValue { parking?.setOrbsHidden(orbs) }
         let updated = Self.applying(parsed, to: store.config)
         if updated != store.config { store.save(updated) }
+    }
+
+    /// Checks parsed `hotkeys.*` values for intra-batch duplicates and family/system clashes.
+    static func validateHotKeyClashes(
+        parsed: [String: HUDSettingValue],
+        clashCheck: ((HUDHotKey, Set<String>) -> ShortcutClash?)?
+    ) -> String? {
+        var batchChords: [HUDHotKey: String] = [:]
+        var updatingIDs: Set<String> = []
+        var candidates: [(key: String, chord: HUDHotKey)] = []
+
+        for key in ["hotkeys.loadoutMenu", "hotkeys.dock", "hotkeys.search"] {
+            guard case .string(let text)? = parsed[key], let entryID = hotKeyEntryIDs[key] else { continue }
+            updatingIDs.insert(entryID)
+            guard let hk = HotKeyText.parse(text) else { continue }
+            let canonical = hk.canonical
+            if let earlierKey = batchChords[canonical] {
+                return "\(key): \(canonical.display) clashes with \(earlierKey) in the same request"
+            }
+            batchChords[canonical] = key
+            candidates.append((key, canonical))
+        }
+
+        guard let clashCheck else { return nil }
+        for item in candidates {
+            if let clash = clashCheck(item.chord, updatingIDs) {
+                return "\(item.key): \(item.chord.display) is \(clash.description)"
+            }
+        }
+        return nil
     }
 
     static func values(config: Config, enabled: Bool, orbsHidden: Bool) -> [String: Any] {

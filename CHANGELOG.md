@@ -20,8 +20,20 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 - **Live search results from running apps**: Any running MacHUD app that declares search
   support (such as Stash snippets and Quick Draw images, or Scratch pads) now returns results
   directly inside the search bar, including image thumbnails.
+- A unified **Shortcuts** page in Settings grouping MacHUD's hotkeys and every discovered app's
+  commands with filtering, a key recorder, clash warnings, reset-to-default, and disable controls.
+- A dedicated **Search** page in Settings showing the search bar's activation shortcut, built-in
+  sources, app search providers, and apps offering commands in search.
 
 ### Changed
+- **Revamped Settings window with sidebar navigation and cross-app search.** The crowded top tab bar
+  is replaced by a sidebar listing General, Shortcuts, Search, Loadouts, Voice, Brain, Apps, and
+  each discovered MacHUD app.
+- Type in the search field at the top of the sidebar to search every setting and command across
+  MacHUD and every discovered app without launching stopped apps; selecting a hit jumps straight to
+  that page and highlights the matching setting.
+- Each app's settings page now shows its declared commands and effective shortcuts above its
+  settings, with links straight to the unified Shortcuts page.
 - The MCP tools (`machud-mcp`) now expose each app's manifest commands in `list_app_actions`
   (with titles, help text, input arguments, confirmation flags, and hold commands marked
   not runnable) and accept command ids in `app_action`. Commands marked unavailable to agents

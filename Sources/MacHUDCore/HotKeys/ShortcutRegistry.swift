@@ -297,9 +297,15 @@ final class ShortcutRegistry: ObservableObject {
     /// Checks whether `hotKey` clashes with any other family entry or any known enabled macOS
     /// symbolic hotkey. Refreshes system shortcuts first so System Settings changes are seen.
     func clash(for hotKey: HUDHotKey, excluding entryID: String? = nil) -> ShortcutClash? {
+        clash(for: hotKey, excluding: entryID.map { [$0] } ?? [])
+    }
+
+    /// Checks whether `hotKey` clashes with any family entry not in `entryIDs` or any known
+    /// enabled macOS symbolic hotkey.
+    func clash(for hotKey: HUDHotKey, excluding entryIDs: Set<String>) -> ShortcutClash? {
         cachedSystemShortcuts = systemShortcutsProvider()
         let canonical = hotKey.canonical
-        if let other = entries.first(where: { $0.id != entryID && $0.effectiveHotKey?.canonical == canonical }) {
+        if let other = entries.first(where: { !entryIDs.contains($0.id) && $0.effectiveHotKey?.canonical == canonical }) {
             return .family(entryID: other.id, ownerName: other.appName, title: other.title)
         }
         if let label = cachedSystemShortcuts[canonical] {
