@@ -75,6 +75,54 @@ final class FakeMacHUD {
                      "panels": [["id": "history", "title": "Stash", "kind": "hover", "capabilities": ["text-feed"],
                                  "verbs": ["show", "hide", "paste"]]]],
     ]
+    static let tally: [String: Any] = [
+        "id": "xyz.machud.tallyhud", "name": "TallyHUD", "health": "running", "running": true,
+        "panels": ["xyz.machud.tallyhud/main"],
+        "manifest": [
+            "id": "xyz.machud.tallyhud", "name": "TallyHUD", "socket": "tallyhud",
+            "panels": [[
+                "id": "main", "title": "TallyHUD", "kind": "hover",
+                "capabilities": ["acceptsFileDrop"],
+                "verbs": ["show", "hide", "toggle", "frame", "mode", "bump", "say", "reset", "wheel", "exec"],
+            ]],
+            "commands": [
+                ["id": "toggle", "title": "Show TallyHUD", "help": "Opens the counter panel.",
+                 "panel": "main", "hotkey": ["key": "h", "modifiers": ["control", "option"]]],
+                ["id": "say", "title": "Say something", "action": "say", "args": ["prefix": "Note"],
+                 "input": ["arg": "text", "placeholder": "What to say"]],
+                ["id": "reset", "title": "Reset the count", "help": "Sets the count back to zero.",
+                 "action": "reset", "args": ["to": "0"], "confirm": true],
+                ["id": "quick-wheel", "title": "Quick wheel", "action": "wheel",
+                 "trigger": "hold", "palette": false,
+                 "hotkey": ["key": "g", "modifiers": ["control", "option"]]],
+                ["id": "run-shell", "title": "Run command", "action": "exec",
+                 "input": ["arg": "text", "placeholder": "Command"], "agents": false],
+                ["id": "broken", "title": "Broken command", "action": "not-in-verbs"],
+            ],
+        ],
+    ]
+    static let servers: [String: Any] = [
+        "id": "xyz.machud.servershud", "name": "serversHUD", "health": "running", "running": true,
+        "panels": ["xyz.machud.servershud/main"],
+        "manifest": [
+            "id": "xyz.machud.servershud", "name": "serversHUD", "socket": "servershud",
+            "panels": [[
+                "id": "main", "title": "Servers", "kind": "hover",
+                "verbs": ["show", "hide", "toggle", "kill", "restart", "danger"],
+            ]],
+            "commands": [
+                ["id": "kill-one", "title": "Stop server 1", "action": "kill", "args": ["id": "1"]],
+                ["id": "kill-all", "title": "Stop all dev servers", "action": "kill",
+                 "args": ["all": "1"], "confirm": true],
+                ["id": "confirm-show", "title": "Confirm panel show", "panel": "main", "confirm": true],
+                ["id": "hidden-panel", "title": "Hidden panel show", "panel": "main", "agents": false],
+                // Unusable command (invalid default hotkey on confirm) that also sets agents: false.
+                ["id": "bad-danger", "title": "Dangerous", "action": "danger",
+                 "agents": false, "confirm": true,
+                 "hotkey": ["key": "d", "modifiers": ["control", "option"]]],
+            ],
+        ],
+    ]
 }
 
 /// Collects what the MCP server writes, one parsed JSON object per line.

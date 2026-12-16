@@ -6,6 +6,14 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The MCP tools (`machud-mcp`) now expose each app's manifest commands in `list_app_actions`
+  (with titles, help text, input arguments, confirmation flags, and hold commands marked
+  not runnable) and accept command ids in `app_action`. Commands marked unavailable to agents
+  are hidden and refused (including through their backing bare verbs), destructive commands
+  and their backing verbs require `confirmed: true`, and showing a panel from MCP does not
+  take keyboard focus.
+
 ## [0.6.2] - 2026-12-09
 
 ### Added
