@@ -6,6 +6,8 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-16
+
 ### Added
 - **Unified shortcut hosting and conflict protection**: MacHUD now hosts shortcuts for every
   discovered MacHUD family app alongside its own shortcuts in one registry (`machud shortcuts
