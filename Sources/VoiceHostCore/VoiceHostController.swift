@@ -126,7 +126,9 @@ public final class VoiceHostController: VoiceHostActing {
     private let speaker: ReplySpeaking?
     private let wake: WakeDriving?
     /// The wake phrases there are models for, in the order they are offered.
-    let wakeModels: [WakePhraseModel]
+    private(set) var wakeModels: [WakePhraseModel]
+    /// Active on-Mac training status, when custom wake training is running.
+    private var wakeTraining: WakeTrainingStatus = WakeTrainingStatus()
     /// Transcribes what woke the listener, to confirm the phrase; nil confirms none.
     private let wakeConfirmer: WakeConfirming?
     private let audioFiles: AudioFileTranscribing?
@@ -407,6 +409,24 @@ public final class VoiceHostController: VoiceHostActing {
     /// `settings` with a wake phrase there is a model for, while the wake word is on.
     func resolvingWakePhrase(_ settings: VoiceHostSettings) -> VoiceHostSettings {
         settings.resolvingWakePhrase(available: wakeModels.map(\.phrase))
+    }
+
+    /// Replaces the wake phrase catalog (after custom training, enrolment changes, or deletion).
+    /// When `reloadActive` is true, restarts an active listener so retrained weights load at once.
+    func updateWakeModels(_ models: [WakePhraseModel], reloadActive: Bool = false) {
+        wakeModels = models
+        if reloadActive, let wake, let settings = runningWake, take == nil, !fileTranscribing,
+           wakeModel?.store.status.installed == true {
+            log("wake listener reloading: retrained model ready")
+            startWake(wake, settings)
+        }
+        wakeModelsChanged()
+    }
+
+    /// Keeps `wakeProblem` current while a custom wake model is training.
+    func wakeTrainingChanged(_ status: WakeTrainingStatus) {
+        wakeTraining = status
+        refreshWakeProblem()
     }
 
     /// A wake model was installed, removed or changed its download: listen as soon as the
@@ -1583,6 +1603,12 @@ public final class VoiceHostController: VoiceHostActing {
             let status = model.store.status
             if status.installed {
                 problem = wakeListenerProblem ?? (settings.wakeConfirm ? wakeConfirmProblem : nil)
+            } else if model.canTrain {
+                if wakeTraining.isRunning && wakeTraining.id == model.id {
+                    problem = "The \(model.phrase) model is training."
+                } else {
+                    problem = "Train the \(model.phrase) model to use the wake word."
+                }
             } else if status.downloading {
                 problem = "The \(model.phrase) model is downloading."
             } else if let error = status.error {

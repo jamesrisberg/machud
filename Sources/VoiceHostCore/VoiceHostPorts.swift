@@ -142,14 +142,37 @@ protocol VoiceModelProviding: AnyObject {
     func download()
 }
 
+/// A static model status adapter for locally trained wake models that are not downloaded.
+@MainActor
+final class StaticModelStatusStore: VoiceModelProviding {
+    var status: VoiceModelStatus
+    var onChange: (() -> Void)?
+
+    init(status: VoiceModelStatus) {
+        self.status = status
+    }
+
+    func download() {}
+}
+
 /// A wake phrase the host can listen for: the model that detects it and that model's files.
-/// Only phrases with a model are offered; the model is downloaded when the user asks.
+/// Built-in openWakeWord models are downloaded on request; `"Hey Computer"` and user custom
+/// phrases are trained locally on this Mac using Kokoro + MLX.
 @MainActor
 struct WakePhraseModel {
-    /// The socket's id for it (`hey-jarvis`), from the phrase.
+    enum Kind: String, Equatable, Sendable {
+        /// Pre-trained openWakeWord model downloaded on request (e.g. Hey Jarvis).
+        case builtIn
+        /// Built-in phrase trained locally on this Mac using Kokoro + MLX (e.g. Hey Computer).
+        case trainablePreset
+        /// User-created custom phrase trained locally on this Mac.
+        case custom
+    }
+
+    /// The socket's id for it (`hey-jarvis`, `hey-computer`, or a custom slug).
     let id: String
     let phrase: String
-    /// VoiceKit's manifest id (`openwakeword-hey-jarvis-v0.1`); `models download` takes it too.
+    /// VoiceKit's manifest id (`openwakeword-hey-jarvis-v0.1`) or custom model id.
     let manifestID: String
     /// The model's licence as its manifest states it.
     let licence: String
@@ -157,7 +180,21 @@ struct WakePhraseModel {
     let note: String
     /// False: the model is downloaded on request, never bundled.
     let redistributable: Bool
+    let kind: Kind
+    /// Number of local user enrolment WAV clips stored inside this model's folder.
+    let enrollmentCount: Int
+    /// Recommended detection threshold for locally trained models; nil for built-ins.
+    let recommendedThreshold: Double?
     let store: VoiceModelProviding
+
+    var canTrain: Bool { kind != .builtIn }
+    var canDelete: Bool {
+        switch kind {
+        case .builtIn: return false
+        case .trainablePreset: return store.status.installed || enrollmentCount > 0
+        case .custom: return true
+        }
+    }
 
     init(model: WakeModel, store: VoiceModelProviding) {
         self.init(id: Self.id(for: model.phrase), phrase: model.phrase, manifestID: model.manifest.id,
@@ -165,16 +202,72 @@ struct WakePhraseModel {
     }
 
     init(id: String, phrase: String, manifestID: String, licence: String, redistributable: Bool,
-         store: VoiceModelProviding) {
+         kind: Kind = .builtIn, enrollmentCount: Int = 0, recommendedThreshold: Double? = nil,
+         note: String? = nil, store: VoiceModelProviding) {
         self.id = id
         self.phrase = phrase
         self.manifestID = manifestID
         self.licence = licence
         self.redistributable = redistributable
-        note = redistributable
+        self.kind = kind
+        self.enrollmentCount = enrollmentCount
+        self.recommendedThreshold = recommendedThreshold
+        self.note = note ?? (redistributable
             ? "Downloaded when you ask."
-            : "Personal, non-commercial use only. Downloaded when you ask, never bundled with MacHUD."
+            : "Personal, non-commercial use only. Downloaded when you ask, never bundled with MacHUD.")
         self.store = store
+    }
+
+    /// The permitted-licence `"Hey Computer"` preset, trained locally on this Mac using Kokoro + MLX.
+    static func trainablePreset(record: CustomWakeRecord?, weightsBytes: Int64, enrollmentCount: Int) -> WakePhraseModel {
+        let installed = record?.trained == true
+        let status = VoiceModelStatus(
+            installed: installed, downloading: false, progress: installed ? 1 : 0, bytes: weightsBytes, error: nil
+        )
+        let sampleNote = enrollmentCount > 0
+            ? " (\(enrollmentCount) voice sample\(enrollmentCount == 1 ? "" : "s"))"
+            : ""
+        let note = installed
+            ? "Trained locally on this Mac using Kokoro and MLX\(sampleNote)."
+            : "Permitted-licence preset trained locally on this Mac using Kokoro and MLX."
+        return WakePhraseModel(
+            id: WakeModels.heyComputerID,
+            phrase: WakeModels.heyComputerPhrase,
+            manifestID: WakeModels.heyComputerID,
+            licence: "Apache-2.0 (Kokoro-82M + local MLX classifier)",
+            redistributable: true,
+            kind: .trainablePreset,
+            enrollmentCount: enrollmentCount,
+            recommendedThreshold: record?.recommendedThreshold,
+            note: note,
+            store: StaticModelStatusStore(status: status)
+        )
+    }
+
+    /// A user-created custom wake phrase stored in `CustomWakeStore`.
+    static func custom(record: CustomWakeRecord, weightsBytes: Int64) -> WakePhraseModel {
+        let status = VoiceModelStatus(
+            installed: record.trained, downloading: false, progress: record.trained ? 1 : 0,
+            bytes: weightsBytes, error: nil
+        )
+        let sampleNote = record.enrollmentCount > 0
+            ? " (\(record.enrollmentCount) voice sample\(record.enrollmentCount == 1 ? "" : "s"))"
+            : ""
+        let note = record.trained
+            ? "Custom phrase trained locally on this Mac\(sampleNote)."
+            : "Custom phrase ready to train on this Mac\(sampleNote)."
+        return WakePhraseModel(
+            id: record.id,
+            phrase: record.phrase,
+            manifestID: record.id,
+            licence: "Custom (trained locally on this Mac)",
+            redistributable: true,
+            kind: .custom,
+            enrollmentCount: record.enrollmentCount,
+            recommendedThreshold: record.recommendedThreshold,
+            note: note,
+            store: StaticModelStatusStore(status: status)
+        )
     }
 
     /// "Hey Jarvis" → `hey-jarvis`.
@@ -189,7 +282,10 @@ struct WakePhraseModel {
             "id": id, "phrase": phrase, "manifestId": manifestID, "licence": licence, "note": note,
             "redistributable": redistributable, "installed": status.installed,
             "downloading": status.downloading, "progress": status.progress, "bytes": status.bytes,
+            "kind": kind.rawValue, "canTrain": canTrain, "canDelete": canDelete,
+            "enrollmentCount": enrollmentCount,
         ]
+        if let recommendedThreshold { entry["recommendedThreshold"] = recommendedThreshold }
         if let error = status.error { entry["error"] = error }
         return entry
     }

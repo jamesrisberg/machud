@@ -14,14 +14,14 @@ import VoiceKit
 /// `publishModels(_:on:)` its `models` events.
 @MainActor
 final class VoiceHostCommands {
-    static let verbs = ["hello", "state", "settings", "action", "brain", "models", "history", "secret",
+    static let verbs = ["hello", "state", "settings", "action", "brain", "models", "wake", "history", "secret",
                         "conversation", "send", "transcribe", "card", "takes", "orbLayout", "quit"]
     /// How many records `takes` returns without `limit=`.
     static let takesDefaultLimit = 20
     /// `card`'s states and the card mode each sets (`close` also dismisses the card).
     static let cardModes: [String: VoiceCardMode] = ["peek": .peek, "pin": .pinned, "expand": .expanded, "close": .peek]
     /// Model ids `models` reports and `models download` takes, in order.
-    static let modelIDs = ["kokoro", "parakeet"]
+    static let modelIDs = ["kokoro", "parakeet", "wake-features"]
     /// Secret names the socket accepts, and the `VoiceSecretStoring` key each is stored under.
     static let secretKeys = ["grok": VoiceSecrets.grokAPIKey]
 
@@ -29,21 +29,25 @@ final class VoiceHostCommands {
     private let store: VoiceHostSettingsStore
     private let secrets: VoiceSecretStoring
     private let version: String
-    /// The downloadable models by id (`kokoro`, `parakeet`); empty where the host fetches none.
+    /// The downloadable models by id (`kokoro`, `parakeet`, `wake-features`); empty where the host fetches none.
     private let models: [String: VoiceModelProviding]
     /// Where dictation history goes; nil where the host keeps none to report.
     private let history: DictationHistoryLocator?
+    /// Custom wake word coordinator (local training, enrolment recordings, deletion); nil where unavailable.
+    private let customWake: CustomWakeCoordinator?
     /// After a `quit` has been answered.
     var onQuit: () -> Void = {}
 
     init(controller: VoiceHostController, store: VoiceHostSettingsStore, secrets: VoiceSecretStoring,
-         version: String, models: [String: VoiceModelProviding] = [:], history: DictationHistoryLocator? = nil) {
+         version: String, models: [String: VoiceModelProviding] = [:], history: DictationHistoryLocator? = nil,
+         customWake: CustomWakeCoordinator? = nil) {
         self.controller = controller
         self.store = store
         self.secrets = secrets
         self.version = version
         self.models = models
         self.history = history
+        self.customWake = customWake
     }
 
     func install(on server: HUDSocketServer) {
@@ -69,15 +73,17 @@ final class VoiceHostCommands {
         server.publish("state", payload: ["state": jsonObject(state)])
     }
 
-    /// Pushes `{"event":"models","kokoro":{…},"parakeet":{…},"wake":[…]}` to subscribers.
+    /// Pushes `{"event":"models","kokoro":{…},"parakeet":{…},"wake":[…],"wakeTraining":{…}}` to subscribers.
     static func publishModels(_ models: [String: VoiceModelProviding], wake: [WakePhraseModel],
-                              on server: HUDSocketServer) {
-        server.publish("models", payload: modelsPayload(models.mapValues(\.status), wake: wake))
+                              wakeTraining: WakeTrainingStatus? = nil, on server: HUDSocketServer) {
+        server.publish("models", payload: modelsPayload(models.mapValues(\.status), wake: wake,
+                                                        wakeTraining: wakeTraining))
     }
 
     /// `{<id>: {installed, downloading, progress, bytes, id?, error?}}` for each model, and
     /// `wake`: the wake phrases there are models for, each with its model's state and licence.
-    static func modelsPayload(_ statuses: [String: VoiceModelStatus], wake: [WakePhraseModel] = []) -> [String: Any] {
+    static func modelsPayload(_ statuses: [String: VoiceModelStatus], wake: [WakePhraseModel] = [],
+                              wakeTraining: WakeTrainingStatus? = nil) -> [String: Any] {
         var payload: [String: Any] = statuses.mapValues { status in
             var model: [String: Any] = ["installed": status.installed, "downloading": status.downloading,
                                         "progress": status.progress, "bytes": status.bytes]
@@ -86,6 +92,7 @@ final class VoiceHostCommands {
             return model
         }
         payload["wake"] = wake.map(\.json)
+        if let wakeTraining { payload["wakeTraining"] = wakeTraining.json }
         return payload
     }
 
@@ -110,6 +117,8 @@ final class VoiceHostCommands {
             return brain(args)
         case "models":
             return modelsCommand(args)
+        case "wake":
+            return wakeCommand(args)
         case "history":
             return historyCommand(args)
         case "secret":
@@ -288,16 +297,88 @@ final class VoiceHostCommands {
         case "status":
             break
         case "download":
-            let ids = Self.modelIDs.filter { models[$0] != nil } + wake.map(\.id)
+            let downloadableWake = wake.filter { !$0.canTrain }
+            let ids = Self.modelIDs.filter { models[$0] != nil } + downloadableWake.map(\.id)
             let id = args["id"] ?? ""
-            guard let model = models[id] ?? wake.first(where: { $0.id == id || $0.manifestID == id })?.store else {
+            if let trainable = wake.first(where: { $0.canTrain && ($0.id == id || $0.manifestID == id) }) {
+                return ["ok": false,
+                        "error": "\(trainable.phrase) is trained locally on this Mac — use wake train phrase=\(trainable.phrase)."]
+            }
+            guard let model = models[id] ?? downloadableWake.first(where: { $0.id == id || $0.manifestID == id })?.store else {
                 return ["ok": false, "error": "models download needs id=, one of \(ids.joined(separator: ", "))"]
             }
             if !model.status.installed, !model.status.downloading { model.download() }
         case let other:
             return ["ok": false, "error": "models takes status or download, not \(other)"]
         }
-        return ["ok": true].merging(Self.modelsPayload(models.mapValues(\.status), wake: wake)) { $1 }
+        return ["ok": true].merging(Self.modelsPayload(models.mapValues(\.status), wake: wake,
+                                                       wakeTraining: customWake?.trainingStatus)) { $1 }
+    }
+
+    /// `wake status|list|advice|train|cancel|add-enrollment|delete-recordings|delete`: manages
+    /// locally trained wake models (`"Hey Computer"` preset and custom user phrases) and their
+    /// optional local enrolment recordings.
+    private func wakeCommand(_ args: [String: String]) -> [String: Any] {
+        guard let customWake else {
+            return ["ok": false, "error": "custom wake words are not available in this voice host"]
+        }
+        switch args["action"] ?? args["_"] ?? "status" {
+        case "status", "list":
+            return ["ok": true].merging(customWake.statusPayload()) { $1 }
+        case "advice":
+            let phrase = args["phrase"] ?? ""
+            return ["ok": true].merging(customWake.advice(for: phrase)) { $1 }
+        case "train":
+            guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return ["ok": false, "error": "wake train needs phrase="]
+            }
+            let presetFlag: Bool? = args["preset"].flatMap { Bool($0.lowercased()) }
+            switch customWake.startTraining(phrase: phrase, id: args["id"], isPreset: presetFlag) {
+            case .success(let status):
+                return ["ok": true, "training": status.json, "models": customWake.allWakeModels().map(\.json)]
+            case .failure(let error):
+                return ["ok": false, "error": error.message]
+            }
+        case "cancel":
+            let status = customWake.cancelTraining()
+            return ["ok": true, "training": status.json]
+        case "add-enrollment":
+            guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return ["ok": false, "error": "wake add-enrollment needs phrase= and path="]
+            }
+            guard let path = args["path"], !path.isEmpty else {
+                return ["ok": false, "error": "wake add-enrollment needs path= with an absolute WAV file path"]
+            }
+            switch customWake.addEnrollment(phrase: phrase, id: args["id"], sourcePath: path) {
+            case .success(let result):
+                return ["ok": true].merging(result) { $1 }
+            case .failure(let error):
+                return ["ok": false, "error": error.message]
+            }
+        case "delete-recordings":
+            guard let id = args["id"], !id.isEmpty else {
+                return ["ok": false, "error": "wake delete-recordings needs id="]
+            }
+            switch customWake.deleteEnrollments(id: id) {
+            case .success(let result):
+                return ["ok": true].merging(result) { $1 }
+            case .failure(let error):
+                return ["ok": false, "error": error.message]
+            }
+        case "delete":
+            guard let id = args["id"], !id.isEmpty else {
+                return ["ok": false, "error": "wake delete needs id="]
+            }
+            switch customWake.deleteModel(id: id) {
+            case .success(let result):
+                return ["ok": true].merging(result) { $1 }
+            case .failure(let error):
+                return ["ok": false, "error": error.message]
+            }
+        case let other:
+            return ["ok": false,
+                    "error": "wake takes status, list, advice, train, cancel, add-enrollment, delete-recordings or delete, not \(other)"]
+        }
     }
 
     /// `history status`: where finished dictations are kept, as the setting resolves on this
