@@ -2,8 +2,9 @@ import AppKit
 import HUDKit
 
 /// Keeps `host.json` (HUDKit's `HUDMenuHost`) saying whether this MacHUD hosts the sibling
-/// apps' menus, so their `HUDStatusItemPolicy` hides or shows their own status items: written
-/// at launch and every `refreshInterval`, rewritten when `menuBar.consumeSiblings` changes,
+/// apps' menus (`hostsMenus`, so `HUDStatusItemPolicy` hides or shows their status items) and
+/// command shortcuts (`hostsHotkeys`, so `HUDCommandHotKeys` releases or reclaims their default
+/// chords): written at launch and every `refreshInterval`, rewritten when either flag changes,
 /// removed on quit (only if it is still ours).
 @MainActor
 final class MenuHostPublisher {
@@ -25,6 +26,7 @@ final class MenuHostPublisher {
     let bundleID: String
     let pid: Int32
     private(set) var hostsMenus = false
+    private(set) var hostsHotkeys = false
     private(set) var isPublished = false
     private var timer: Timer?
 
@@ -36,9 +38,10 @@ final class MenuHostPublisher {
         self.pid = pid
     }
 
-    /// Publishes now with `hostsMenus` and keeps refreshing it.
-    func start(hostsMenus: Bool) {
+    /// Publishes now with `hostsMenus` (and optional `hostsHotkeys`) and keeps refreshing it.
+    func start(hostsMenus: Bool, hostsHotkeys: Bool = false) {
         self.hostsMenus = hostsMenus
+        self.hostsHotkeys = hostsHotkeys
         write()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
@@ -47,24 +50,33 @@ final class MenuHostPublisher {
         timer?.tolerance = 5
     }
 
-    /// Follows a config change; writes only when the flag changed.
+    /// Follows a menu-hosting config change; writes only when the flag changed.
     func update(hostsMenus: Bool) {
         guard hostsMenus != self.hostsMenus || !isPublished else { return }
         self.hostsMenus = hostsMenus
         write()
     }
 
-    /// Removes the file (quit). The siblings see it vanish and show their icons again.
+    /// Follows a shortcut-hosting change; writes synchronously when the flag changed.
+    func update(hostsHotkeys: Bool) {
+        guard hostsHotkeys != self.hostsHotkeys || !isPublished else { return }
+        self.hostsHotkeys = hostsHotkeys
+        write()
+    }
+
+    /// Removes the file (quit). The siblings see it vanish and restore their icons and shortcuts.
     func withdraw() {
         timer?.invalidate()
         timer = nil
         HUDMenuHost.remove(at: url, ifOwnedBy: pid)
         isPublished = false
+        hostsHotkeys = false
     }
 
     func write() {
         do {
-            try HUDMenuHost(pid: pid, bundleID: bundleID, hostsMenus: hostsMenus).write(to: url)
+            try HUDMenuHost(pid: pid, bundleID: bundleID, hostsMenus: hostsMenus,
+                            hostsHotkeys: hostsHotkeys).write(to: url)
             isPublished = true
         } catch {
             NSLog("MacHUD: could not write %@: %@", url.path, "\(error)")
@@ -72,6 +84,6 @@ final class MenuHostPublisher {
     }
 
     var json: [String: Any] {
-        ["file": url.path, "hostsMenus": hostsMenus, "published": isPublished]
+        ["file": url.path, "hostsMenus": hostsMenus, "hostsHotkeys": hostsHotkeys, "published": isPublished]
     }
 }

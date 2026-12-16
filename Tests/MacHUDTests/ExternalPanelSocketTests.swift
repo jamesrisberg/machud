@@ -10,10 +10,20 @@ final class SiblingHost: HUDPanelHost {
     var frames: [CGRect] = []
     var modes: [HUDPanelMode] = []
     var modeOptions: [HUDPanelModeOptions] = []
+    var showOptions: [[String: String]] = []
+    var hideOptions: [[String: String]] = []
     var panelStates: [HUDPanelState] { [HUDPanelState(id: "portal", visible: visible)] }
     var panelDescriptors: [HUDManifest.Panel] { [HUDManifest.Panel(id: "portal", title: "Portal")] }
     func showPanel(_ id: String) throws { visible = true }
     func hidePanel(_ id: String) throws { visible = false }
+    func showPanel(_ id: String, options: [String: String]) throws {
+        showOptions.append(options)
+        try showPanel(id)
+    }
+    func hidePanel(_ id: String, options: [String: String]) throws {
+        hideOptions.append(options)
+        try hidePanel(id)
+    }
     func setPanelFrame(_ id: String, frame: CGRect) throws { frames.append(frame) }
     func setPanelMode(_ id: String, mode: HUDPanelMode) throws { modes.append(mode) }
     func setPanelMode(_ id: String, mode: HUDPanelMode, options: HUDPanelModeOptions) throws {
@@ -96,6 +106,17 @@ final class ExternalPanelSocketTests: XCTestCase {
         XCTAssertTrue(spin { self.host.frames.contains(CGRect(x: 1, y: 2, width: 3, height: 4)) })
         XCTAssertTrue(spin { self.host.visible }, "frame shows the panel too")
         XCTAssertEqual(umbrella.panelStates.first?.id, "\(appID)/portal")
+    }
+
+    func testUmbrellaHostForwardsTransitionOptionsToExternalPanel() throws {
+        let umbrella = MacHUDPanelHost(registry: registry)
+        try umbrella.showPanel("\(appID)/portal", options: ["reason": "hover", "from": "bottom"])
+        XCTAssertTrue(spin { self.host.visible && self.host.showOptions.last?["reason"] == "hover" })
+        XCTAssertEqual(host.showOptions.last?["from"], "bottom")
+
+        try umbrella.hidePanel("\(appID)/portal", options: ["reason": "hover", "to": "bottom"])
+        XCTAssertTrue(spin { !self.host.visible && self.host.hideOptions.last?["reason"] == "hover" })
+        XCTAssertEqual(host.hideOptions.last?["to"], "bottom")
     }
 
     func testLoadoutPanelOccupantIsPlacedOverTheSocket() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import HUDKit
 
 /// The modifier held with Return (or a ⌘-digit, which counts as ⌘).
 enum SearchModifier: Equatable {
@@ -22,11 +23,12 @@ enum SearchAction: Equatable {
     case openFile(String)
     case reveal(String)
     case loadout(String, LoadoutRun)
-    case insertSnippet(String)
+    case runCommand(appID: String, command: HUDCommand, input: String?)
+    case runAppResult(appID: String, result: HUDSearchResult)
 }
 
 /// The bar's keys: ↑/↓ move the selection, Return runs it (its modifier picks how), ⌘1–9 run
-/// that row, Esc closes.
+/// that row, Esc closes (or backs out of inline input/confirm).
 enum SearchKeys {
     static let returnKey: UInt16 = 36
     static let enter: UInt16 = 76
@@ -57,18 +59,24 @@ enum SearchKeys {
     }
 
     /// Return on an app launches it (⌘ reveals it in Finder); on a file opens it (⌘ reveals);
-    /// on a loadout applies it (⌥ previews, ⇧ clears first); on a snippet inserts it.
-    static func action(for result: SearchResult, _ modifier: SearchModifier) -> SearchAction {
+    /// on a loadout applies it (⌥ previews, ⇧ clears first); on a command runs it; on an app
+    /// search result opens it via `HUDSearchResult.request()`.
+    static func action(for result: SearchResult, _ modifier: SearchModifier) -> SearchAction? {
         switch result.kind {
-        case .app: modifier == .command ? .reveal(result.id) : .launch(result.id)
-        case .file: modifier == .command ? .reveal(result.id) : .openFile(result.id)
-        case .snippet: .insertSnippet(result.id)
+        case .app: return modifier == .command ? .reveal(result.id) : .launch(result.id)
+        case .file: return modifier == .command ? .reveal(result.id) : .openFile(result.id)
         case .loadout:
             switch modifier {
-            case .option: .loadout(result.id, .preview)
-            case .shift: .loadout(result.id, .clearAndApply)
-            case .plain, .command: .loadout(result.id, .apply)
+            case .option: return .loadout(result.id, .preview)
+            case .shift: return .loadout(result.id, .clearAndApply)
+            case .plain, .command: return .loadout(result.id, .apply)
             }
+        case .command:
+            guard let target = result.commandTarget else { return nil }
+            return .runCommand(appID: target.appID, command: target.command, input: nil)
+        case .appResult:
+            guard let payload = result.appResult else { return nil }
+            return .runAppResult(appID: payload.appID, result: payload.result)
         }
     }
 }

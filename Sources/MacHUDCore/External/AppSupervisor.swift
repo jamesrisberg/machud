@@ -76,6 +76,11 @@ final class AppSupervisor {
         var frames: [String: CGRect] = [:]
         /// The app's `hello` since it last connected.
         var hello: AppHello?
+        /// Whether we have heard `state`/`hello` or a `hotkeys` event since the latest launch.
+        var hotkeysKnown = false
+        /// Latest `hotkeys` state reported by the app; nil with `hotkeysKnown == true` means
+        /// the app does not report `hotkeys` (manages its own shortcuts).
+        var hotkeys: HUDCommandHotKeys.State?
         /// Where each shown panel was found after MacHUD showed it, per panel id; dropped
         /// when the panel hides.
         var showChecks: [String: ShowOutcome] = [:]
@@ -85,7 +90,7 @@ final class AppSupervisor {
         /// cannot land on the new instance.
         var relaunchAwaiting: Set<pid_t> = []
         /// Commands waiting for the socket, with when they give up.
-        var pending: [(command: String, args: [String: String], deadline: Date,
+        var pending: [(command: String, args: [String: String], yieldActivation: Bool, deadline: Date,
                        completion: ((Result<[String: Any], Error>) -> Void)?)] = []
 
         init(app: ExternalApp) { self.app = app }
@@ -159,6 +164,19 @@ final class AppSupervisor {
     var onConnected: ((String) -> Void)?
     /// An event other than `state` (`widget`) pushed by an app: app id and the event.
     var onAppEvent: ((String, [String: Any]) -> Void)?
+    /// Called when an app's shortcut handoff state (`hotkeys`), launch, or termination changes.
+    var onHotKeysChange: ((String) -> Void)?
+    /// Yields activation to a running sibling before writing a command request (`CONTRACT.md` § 6).
+    var yieldActivation: (String) -> Void = AppSupervisor.yieldActivationToApp
+
+    /// Yields macOS 14+ cooperative activation to the running process for `bundleID`.
+    static func yieldActivationToApp(_ bundleID: String) {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first(where: { !$0.isTerminated }) else { return }
+        if #available(macOS 14, *) {
+            NSApp.yieldActivation(to: app)
+        }
+    }
 
     init(workspace: WorkspaceControl? = nil, connector: SocketConnector? = nil,
          schedule: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil) {
@@ -334,6 +352,7 @@ final class AppSupervisor {
         record.launchedAt = now()
         record.connectAttempts = 0
         if !record.isSubscribed { set(record, .socketUnreachable) }
+        onHotKeysChange?(id)
         // Give the app a moment to open its socket.
         schedule(0.3) { [weak self] in self?.connect(id) }
     }
@@ -353,9 +372,12 @@ final class AppSupervisor {
         if ranFor >= Self.stableRun { record.launchAttempts = 0 }
         for key in record.panels.keys { record.panels[key]?.visible = false }
         record.hello = nil
+        record.hotkeysKnown = false
+        record.hotkeys = nil
         record.showChecks = [:]
         failPending(record, LaunchError.unknown("\(id) quit"))
         set(record, workspace.isInstalled(record.app) ? .notRunning : .notInstalled)
+        onHotKeysChange?(id)
         if record.autoLaunch && !record.quitRequested { scheduleRelaunch(id) }
     }
 
@@ -417,7 +439,12 @@ final class AppSupervisor {
     private func seedState(_ id: String) {
         guard let record = records[id] else { return }
         connector.request(path: record.app.socketPath, command: "state", args: [:]) { [weak self] result in
-            if case .success(let response) = result { self?.handle(response, from: id) }
+            if case .success(let response) = result {
+                if response["ok"] as? Bool != false {
+                    self?.recordHotKeys(fromReply: response, id: id)
+                }
+                self?.handle(response, from: id)
+            }
         }
     }
 
@@ -429,7 +456,23 @@ final class AppSupervisor {
             guard case .success(let reply) = result, reply["ok"] as? Bool != false,
                   let record = self?.records[id] else { return }
             record.hello = AppHello(reply: reply)
+            self?.recordHotKeys(fromReply: reply, id: id)
             self?.onChange?(id)
+        }
+    }
+
+    private func recordHotKeys(fromReply reply: [String: Any], id: String) {
+        guard reply["ok"] as? Bool != false, let record = records[id] else { return }
+        if let state = HUDCommandHotKeys.State(reply: reply) {
+            if !record.hotkeysKnown || record.hotkeys != state {
+                record.hotkeysKnown = true
+                record.hotkeys = state
+                onHotKeysChange?(id)
+            }
+        } else if !record.hotkeysKnown {
+            record.hotkeysKnown = true
+            record.hotkeys = nil
+            onHotKeysChange?(id)
         }
     }
 
@@ -440,6 +483,16 @@ final class AppSupervisor {
             // so no relaunch follows its exit. A kill or crash sends nothing and is relaunched.
             // Opening it again clears this (`didLaunch`).
             if name == "quitting" { record.quitRequested = true; return }
+            if name == HUDControlRouter.hotKeysEvent {
+                if let state = try? HUDCommandHotKeys.State.decode(event) {
+                    if !record.hotkeysKnown || record.hotkeys != state {
+                        record.hotkeysKnown = true
+                        record.hotkeys = state
+                        onHotKeysChange?(id)
+                    }
+                }
+                return
+            }
             onAppEvent?(id, event)
             return
         }
@@ -665,22 +718,37 @@ final class AppSupervisor {
     // MARK: - Commands
 
     /// Sends a command to the app: now if subscribed, else once it is (launching it if it
-    /// is not running). `completion` may be nil for fire-and-forget.
-    func send(_ id: String, command: String, args: [String: String],
+    /// is not running). `yieldActivation` calls `NSApp.yieldActivation(to:)` right before
+    /// writing the request (after launch when queued). `completion` may be nil for fire-and-forget.
+    func send(_ id: String, command: String, args: [String: String], yieldActivation: Bool = false,
               completion: ((Result<[String: Any], Error>) -> Void)? = nil) {
         guard let record = records[id] else { completion?(.failure(LaunchError.unknown(id))); return }
         if record.isSubscribed {
+            if yieldActivation { self.yieldActivation(id) }
             connector.request(path: record.app.socketPath, command: command, args: args) { result in
                 completion?(result)
             }
             return
         }
-        record.pending.append((command, args, now().addingTimeInterval(Self.pendingTimeout), completion))
+        record.pending.append((command, args, yieldActivation, now().addingTimeInterval(Self.pendingTimeout), completion))
         if livePIDs(id).isEmpty {
             if let error = launch(id) { failPending(record, error) }
         } else {
             connect(id)
         }
+    }
+
+    /// Sends a command ONLY if the app is already subscribed (never launches or queues).
+    /// Returns true if the request was written.
+    @discardableResult
+    func sendIfSubscribed(_ id: String, command: String, args: [String: String], yieldActivation: Bool = false,
+                          completion: ((Result<[String: Any], Error>) -> Void)? = nil) -> Bool {
+        guard let record = records[id], record.isSubscribed else { return false }
+        if yieldActivation { self.yieldActivation(id) }
+        connector.request(path: record.app.socketPath, command: command, args: args) { result in
+            completion?(result)
+        }
+        return true
     }
 
     private func flushPending(_ record: Record) {
@@ -689,6 +757,7 @@ final class AppSupervisor {
         let t = now()
         for item in due {
             guard item.deadline > t else { item.completion?(.failure(HUDSocketError.timeout)); continue }
+            if item.yieldActivation { yieldActivation(record.app.id) }
             connector.request(path: record.app.socketPath, command: item.command, args: item.args) { result in
                 item.completion?(result)
             }
@@ -793,9 +862,10 @@ final class HUDSocketConnector: SocketConnector {
                    completion: @escaping (Result<SocketSubscription, Error>) -> Void) {
         let client = HUDSocketClient(path: path, timeout: timeout)
         let events = UncheckedBox(onEvent), closed = UncheckedBox(onClose), done = UncheckedBox(completion)
+        let subscribedEvents = ["state", "widget", HUDControlRouter.hotKeysEvent]
         queue.async {
             let result = Result<SocketSubscription, Error> {
-                try client.subscribe(events: ["state", "widget"], onEvent: { event in
+                try client.subscribe(events: subscribedEvents, onEvent: { event in
                     let box = UncheckedBox(event)
                     DispatchQueue.main.async { events.value(box.value) }
                 }, onClose: {

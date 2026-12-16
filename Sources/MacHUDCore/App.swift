@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var startup: StartupLoadout?
     private var library: LoadoutLibrary!
     private var search: SearchServices!
+    private var shortcuts: ShortcutRegistry!
+    private var dockHotkey: (keys: HotKey?, id: UInt32?)?
     private var hudSummon: HUDSummon!
     private var trustTimer: Timer?
 
@@ -84,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         feed = FeedBroker(externals: externals)
         feed.registerControl(control)
         machud = MacHUDServices(externals: externals, host: hudHost)
+        machud.configureSettingsPages(config: { [weak store] in store?.config ?? .defaults })
         machud.registerControl(control)
         installCatalog()
         installVoice()
@@ -107,24 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Types may have come or gone: the gallery, the reveal hotkey and every app's widgets.
             self?.widgets.configChanged()
             self?.registerWidgetsHotkey()
+            self?.shortcuts?.refresh()
         }
         control.start()
         displays = DisplayWatcher { [weak self] in self?.displaysChanged() }
         displays.start()
         editor.panelChoicesProvider = { [weak panels] in panels.map { PanelChoice.all(in: $0) } ?? [] }
         editor.captureProvider = { [weak engine] layout in engine?.capture(name: "", layout: layout).slots ?? [] }
-        if !Env.noHotkeys {
-            if let hk = store.hotkeys.dock {
-                HotKeyCenter.shared.register(hk, onPress: { [weak self] in
-                    MainActor.assumeIsolated {
-                        // Flips what is on screen: a showing dock, summoned or not, is turned off
-                        // (`toolDock.enabled` false; an auto-hidden dock that was on too).
-                        guard let dock = self?.toolDock else { return }
-                        dock.setEnabled(!dock.isShowing)
-                    }
-                })
-            }
-        }
+        registerDockHotkey()
         statusMenu.hudSections.append { [weak onboarding] in onboarding.map { [$0.menuItem()] } ?? [] }
         statusMenu.hudSections.append { [weak menuBar] in menuBar?.menuItems() ?? [] }
         statusMenu.hudSections.append { [weak voice] in voice.map { [$0.menuItem()] } ?? [] }
@@ -185,7 +178,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if edit { widgets.setEditing(on) } else { widgets.setRevealed(on) }
         }
         installLoadoutsTab(loadoutMenu)
+        installShortcuts()
         installSearch(loadoutMenu)
+        startShortcutHosting()
         scheduleStartupLoadout()
 
         if CommandLine.arguments.contains("--edit") {
@@ -215,6 +210,9 @@ extension AppDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         displayReapply?.cancel()
         voice?.stop()
+        // Step 10 of contract 0.6: release active holds and unregister all app shortcuts BEFORE
+        // withdrawing host.json so sibling apps cleanly take their defaults back.
+        shortcuts?.stopHosting()
         toolDock?.withdraw()
         menuHost?.withdraw()
     }
@@ -386,18 +384,78 @@ extension AppDelegate {
     /// its loadout rows apply and preview through the loadout menu. A tap of the wheel's hotkey
     /// opens it, and `hotkeys.search` (re-registered when the config changes) toggles it.
     fileprivate func installSearch(_ menu: LoadoutMenu) {
-        search = SearchServices(store: store, menu: menu, externals: externals)
+        search = SearchServices(store: store, menu: menu, externals: externals, shortcuts: shortcuts)
         search.registerControl(control)
+        shortcuts.onOpenCommandInSearch = { [weak search, weak shortcuts] app, command in
+            let target = CommandTarget(
+                appID: app.id,
+                appName: app.name,
+                bundlePath: app.bundleURL.path,
+                command: command,
+                shortcutDisplay: shortcuts?.effectiveHotKey(appID: app.id, commandID: command.id)?.display)
+            search?.bar.show(command: target)
+        }
         menu.onTap = { [weak search] in search?.bar.show() }
         guard !Env.noHotkeys else { return }
-        search.registerHotkey(store.hotkeys.search)
+        search.registerHotkey(store.hotkeys.effectiveSearch)
         let previous = store.onChange
-        store.onChange = { [weak store, weak search] in
+        store.onChange = { [weak self, weak store, weak search] in
             previous?()
             MainActor.assumeIsolated {
-                if let store { search?.registerHotkey(store.hotkeys.search) }
+                if let store { search?.registerHotkey(store.hotkeys.effectiveSearch) }
+                self?.registerDockHotkey()
             }
         }
+    }
+
+    /// Unified shortcut registry across MacHUD and every discovered sibling app, plus the
+    /// `shortcuts` control verb. Hosting starts in `startShortcutHosting()` once search is wired.
+    fileprivate func installShortcuts() {
+        let reg = ShortcutRegistry(
+            supervisor: externals.supervisor,
+            hostPublisher: menuHost,
+            apps: { [weak externals] in externals?.apps ?? [] },
+            config: { [weak store] in store?.config ?? .defaults },
+            saveConfig: { [weak store] updated in store?.save(updated) },
+            servesWidgets: { [weak widgets] in !(widgets?.servingApps.isEmpty ?? true) })
+        reg.registerControl(control)
+        shortcuts = reg
+        machud.bindShortcuts(reg)
+        hudHost.ownSettings?.clashCheck = { [weak reg] hk, excluded in reg?.clash(for: hk, excluding: excluded) }
+        let previous = store.onChange
+        store.onChange = { [weak reg, weak machud] in
+            previous?()
+            MainActor.assumeIsolated {
+                reg?.refresh()
+                machud?.settingsWindow.model.searchTab?.reload()
+            }
+        }
+    }
+
+    /// Announces `hostsHotkeys: true` in `host.json` and registers eligible app shortcuts
+    /// (skipped under `MACHUD_NO_HOTKEYS`).
+    fileprivate func startShortcutHosting() {
+        if Env.noHotkeys {
+            shortcuts.refresh()
+        } else {
+            shortcuts.startHosting()
+        }
+    }
+
+    fileprivate func registerDockHotkey() {
+        guard !Env.noHotkeys else { return }
+        let hk = store.hotkeys.effectiveDock
+        if let dockHotkey, dockHotkey.keys == hk { return }
+        if let id = dockHotkey?.id { HotKeyCenter.shared.unregister(id) }
+        let id = hk.flatMap { HotKeyCenter.shared.register($0, onPress: { [weak self] in
+            MainActor.assumeIsolated {
+                // Flips what is on screen: a showing dock, summoned or not, is turned off
+                // (`toolDock.enabled` false; an auto-hidden dock that was on too).
+                guard let dock = self?.toolDock else { return }
+                dock.setEnabled(!dock.isShowing)
+            }
+        }) }
+        dockHotkey = (hk, id)
     }
 
     /// The app catalog, the installer (`catalog`, `apps install`) and the Apps tab.

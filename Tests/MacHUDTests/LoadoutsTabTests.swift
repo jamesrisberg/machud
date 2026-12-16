@@ -395,7 +395,7 @@ final class LoadoutsTabTests: XCTestCase {
         XCTAssertNil(model.desktop)
         XCTAssertEqual(model.heldBack, 1)
         XCTAssertEqual(model.heldBackNote,
-                       "1 multi-desktop loadout hidden. It is experimental: turn on Multi-desktop loadouts under Experimental on the MacHUD tab to see it.")
+                       "1 multi-desktop loadout hidden. It is experimental: turn on Multi-desktop loadouts under Experimental in General to see it.")
         XCTAssertEqual(model.captureTitle, "Capture This Screen as Loadout…")
         // Each is one screen: drawn on the main display alone, with no desktops and no display name.
         for item in model.items {
@@ -413,7 +413,7 @@ final class LoadoutsTabTests: XCTestCase {
         harness.config.loadouts?.append(second)
         model.reload()
         XCTAssertEqual(model.heldBackNote,
-                       "2 multi-desktop loadouts hidden. They are experimental: turn on Multi-desktop loadouts under Experimental on the MacHUD tab to see them.")
+                       "2 multi-desktop loadouts hidden. They are experimental: turn on Multi-desktop loadouts under Experimental in General to see them.")
     }
 
     func testWithMultiDesktopLoadoutsOnTheTabShowsEverythingAsBefore() throws {

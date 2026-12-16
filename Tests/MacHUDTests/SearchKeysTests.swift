@@ -1,4 +1,5 @@
 import AppKit
+import HUDKit
 import XCTest
 @testable import MacHUDCore
 
@@ -73,8 +74,18 @@ final class SearchKeysTests: XCTestCase {
         XCTAssertEqual(SearchKeys.action(for: app, .command), .reveal("/Applications/Safari.app"))
     }
 
-    func testSnippetInserts() {
-        XCTAssertEqual(SearchKeys.action(for: row(.snippet, "42"), .plain), .insertSnippet("42"))
-        XCTAssertEqual(SearchKeys.action(for: row(.snippet, "42"), .shift), .insertSnippet("42"))
+    func testCommandAndAppResultActions() {
+        let cmd = HUDCommand(id: "toggle", title: "Show Stash", panel: "main")
+        let target = CommandTarget(appID: "xyz.machud.stash", appName: "Stash",
+                                   bundlePath: "/Applications/Stash.app", command: cmd, shortcutDisplay: nil)
+        let cmdRow = SearchResult(kind: .command, id: "xyz.machud.stash/toggle", title: "Show Stash",
+                                  subtitle: "Stash", score: 900, commandTarget: target)
+        XCTAssertEqual(SearchKeys.action(for: cmdRow, .plain), .runCommand(appID: "xyz.machud.stash", command: cmd, input: nil))
+
+        let hit = HUDSearchResult(id: "42", title: "Signature", action: "paste", args: ["id": "42"])
+        let appRow = SearchResult(kind: .appResult, id: "xyz.machud.stash/42", title: "Signature",
+                                  subtitle: "sig", score: 850, appResult: AppResultPayload(appID: "xyz.machud.stash", result: hit))
+        XCTAssertEqual(SearchKeys.action(for: appRow, .plain), .runAppResult(appID: "xyz.machud.stash", result: hit))
+        XCTAssertEqual(SearchKeys.action(for: appRow, .shift), .runAppResult(appID: "xyz.machud.stash", result: hit))
     }
 }

@@ -14,8 +14,11 @@ enum VoiceCommand: Equatable {
     /// The actions `action name=` takes (the host's `VoiceHostAction`s).
     static let actions = ["click", "ask", "dictate", "stop", "cancel", "approve", "deny", "dismiss", "mute", "unmute",
                           "open-session", "say"]
-    static let subVerbs = ["state", "status", "hello", "action", "settings", "brain", "models", "history", "secret",
-                           "conversation", "send", "transcribe", "card", "takes"]
+    static let subVerbs = ["state", "status", "hello", "action", "settings", "brain", "models", "wake", "history",
+                           "secret", "conversation", "send", "transcribe", "card", "takes"]
+    /// The actions `voice wake` accepts.
+    static let wakeActions = ["status", "list", "advice", "select", "train", "cancel", "add-enrollment",
+                              "delete-recordings", "delete"]
     /// The states `card` takes.
     static let cardStates = ["peek", "pin", "expand", "close"]
 
@@ -43,6 +46,8 @@ enum VoiceCommand: Equatable {
             return try brain(args)
         case "models":
             return try models(args)
+        case "wake":
+            return try wake(args)
         case "history":
             return try history(args)
         case "secret":
@@ -141,10 +146,70 @@ enum VoiceCommand: Equatable {
         case "status":
             return .forward("models", ["action": "status"])
         case "download":
-            guard let id = args["id"], !id.isEmpty else { throw Invalid("voice models download needs id= (kokoro, parakeet, or a wake phrase such as hey-jarvis)") }
+            guard let id = args["id"], !id.isEmpty else {
+                throw Invalid("voice models download needs id= (kokoro, parakeet, wake-features, or a wake phrase such as hey-jarvis)")
+            }
             return .forward("models", ["action": "download", "id": id])
         default:
             throw Invalid("voice models takes status or download, not \(op)")
+        }
+    }
+
+    /// `wake status|list|advice|select|train|cancel|add-enrollment|delete-recordings|delete`.
+    private static func wake(_ args: [String: String]) throws -> VoiceCommand {
+        let inline = args["action"].flatMap { $0 == "1" ? nil : $0 }
+        let flagged = wakeActions.first { args[$0] == "1" }
+        let op = inline ?? flagged ?? "status"
+        switch op {
+        case "status", "list":
+            return .forward("wake", ["action": "status"])
+        case "advice":
+            guard let phrase = args["phrase"] else {
+                throw Invalid("voice wake advice needs phrase=")
+            }
+            return .forward("wake", ["action": "advice", "phrase": phrase])
+        case "select":
+            let id = args["id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let phrase = args["phrase"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (id != nil && !id!.isEmpty) || (phrase != nil && !phrase!.isEmpty) else {
+                throw Invalid("voice wake select needs id= or phrase=")
+            }
+            var out = ["action": "select"]
+            if let id, !id.isEmpty { out["id"] = id }
+            if let phrase, !phrase.isEmpty { out["phrase"] = phrase }
+            return .forward("wake", out)
+        case "train":
+            guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Invalid("voice wake train needs phrase=")
+            }
+            var out = ["action": "train", "phrase": phrase]
+            if let id = args["id"], !id.isEmpty { out["id"] = id }
+            if let preset = args["preset"], !preset.isEmpty { out["preset"] = preset }
+            return .forward("wake", out)
+        case "cancel":
+            return .forward("wake", ["action": "cancel"])
+        case "add-enrollment":
+            guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Invalid("voice wake add-enrollment needs phrase= and path=")
+            }
+            guard let path = args["path"], path.hasPrefix("/") else {
+                throw Invalid("voice wake add-enrollment needs path= with an absolute WAV file path")
+            }
+            var out = ["action": "add-enrollment", "phrase": phrase, "path": path]
+            if let id = args["id"], !id.isEmpty { out["id"] = id }
+            return .forward("wake", out)
+        case "delete-recordings":
+            guard let id = args["id"], !id.isEmpty else {
+                throw Invalid("voice wake delete-recordings needs id=")
+            }
+            return .forward("wake", ["action": "delete-recordings", "id": id])
+        case "delete":
+            guard let id = args["id"], !id.isEmpty else {
+                throw Invalid("voice wake delete needs id=")
+            }
+            return .forward("wake", ["action": "delete", "id": id])
+        default:
+            throw Invalid("voice wake takes \(wakeActions.joined(separator: ", ")), not \(op)")
         }
     }
 

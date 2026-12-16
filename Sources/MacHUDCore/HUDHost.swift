@@ -49,6 +49,26 @@ final class MacHUDPanelHost: HUDPanelHost {
     func hidePanel(_ id: String) throws { try panel(id).hide() }
     func togglePanel(_ id: String) throws { try panel(id).toggle() }
 
+    func showPanel(_ id: String, options: [String: String]) throws {
+        let p = try panel(id)
+        let transition = HUDPanelTransition(options)
+        if let external = p as? ExternalPanel, !transition.options.isEmpty {
+            external.show(transition)
+        } else {
+            p.show()
+        }
+    }
+
+    func hidePanel(_ id: String, options: [String: String]) throws {
+        let p = try panel(id)
+        let transition = HUDPanelTransition(options)
+        if let external = p as? ExternalPanel, !transition.options.isEmpty {
+            external.hide(transition)
+        } else {
+            p.hide()
+        }
+    }
+
     func setPanelFrame(_ id: String, frame: CGRect) throws {
         let panel = try panel(id)
         if panel is MenuBarPanel { throw HUDControlError.unsupported("menubar has no frame") }

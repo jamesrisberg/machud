@@ -98,8 +98,14 @@ $ machud park conceal edge=right
 $ machud panels
 {"ok":true,"panels":[{"id":"JER.wormhole/portal","mode":"parked","frame":{"h":434,"w":692,"x":1728,"y":271}}]}
 
-$ machud settings-window show activate=0
-{"ok":true,"visible":true,"tabs":[{"id":"machud","status":"ready","schema":"socket","keys":["enabled","trigger","gap","browser","orbsHidden"]},{"id":"xyz.machud.sift","status":"ready","schema":"bundle","keys":["defaultFolder","collisionPolicy","showHidden","rulesAutoApply"]},{"id":"JER.wormhole","status":"ready","schema":"none","keys":["activeSet","hotkey","sets"]}]}
+$ machud settings-window show tab=general activate=0
+{"ok":true,"visible":true,"selected":"machud","tabs":[{"id":"machud","status":"ready","schema":"socket","keys":["enabled","trigger","gap","browser","orbsHidden"]},{"id":"xyz.machud.sift","status":"ready","schema":"bundle","keys":["defaultFolder","collisionPolicy","showHidden","rulesAutoApply"]},{"id":"JER.wormhole","status":"ready","schema":"none","keys":["activeSet","hotkey","sets"]}]}
+
+$ machud settings-window show tab=shortcuts activate=0
+{"ok":true,"visible":true,"selected":"shortcuts",...}
+
+$ machud settings-window show tab=search activate=0
+{"ok":true,"visible":true,"selected":"search",...}
 
 $ machud settings get key=trigger
 {"ok":true,"value":"shift"}
@@ -168,3 +174,11 @@ Calendar widgets are served by calHUD (`xyz.machud.calhud`, widget type `calenda
 its `main` hover panel. Saved calendar widget records normalize their provider to calHUD while
 retaining instance IDs, placement and settings, including widgets saved in HUD loadouts.
 widgetHUD provides clock and weather widgets.
+
+## Shortcuts and app search
+
+MacHUD coordinates sibling shortcuts through `host.json` (`hostsHotkeys: true`) and subscribes to
+each running app's `hotkeys` event before reading `state`/`hello`. Isolated instances must set
+`MACHUD_HOST_FILE` (or `MACHUD_CONFIG`, which places `host.json` beside it) and `MACHUD_NO_HOTKEYS=1`
+so they do not take over the live family apps' shortcuts. Running apps that declare `search` in
+their manifest answer the `search` verb with rows MacHUD merges into the search bar.

@@ -115,7 +115,8 @@ extension ToolDock {
         guard let key = args["id"] ?? args["name"], let panel = panel(matching: key) else {
             return ["ok": false, "error": "id=<panel id, app bundle id or name> required"]
         }
-        let frame = summon ? self.summon(panel) : dismiss(panel)
+        let reason = args["reason"].flatMap(HUDPanelTransition.Reason.init(rawValue:)) ?? .summon
+        let frame = summon ? self.summon(panel, reason: reason) : dismiss(panel, reason: reason)
         var d: [String: Any] = ["ok": true, "id": panel.id, "action": summon ? "summon" : "dismiss"]
         if let frame { d["frame"] = Self.rect(frame) }
         if let remembered = memory.frames[panel.id] { d["remembered"] = Self.rect(remembered) }

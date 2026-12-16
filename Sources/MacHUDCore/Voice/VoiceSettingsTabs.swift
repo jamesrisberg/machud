@@ -53,17 +53,27 @@ final class VoiceSettingsModel: ObservableObject {
     @Published private(set) var history: HistoryStatus?
     /// The wake phrases there are models for (`models status`'s `wake`), in the host's order.
     @Published private(set) var wakePhrases: [WakePhrase] = []
+    /// Shared openWakeWord feature-extraction models (`wake-features`), needed for local training.
+    @Published private(set) var wakeFeatures: ModelStatus?
+    /// Live state of on-Mac custom wake-word training (`models` events and `wake` replies).
+    @Published private(set) var wakeTraining = WakeTrainingInfo.idle
     /// Why the wake word is on and not listening (the host's `wakeProblem`); nil otherwise.
     @Published private(set) var wakeProblem: String?
 
     /// A wake phrase the host has a model for, and that model's state.
     struct WakePhrase: Equatable, Identifiable {
-        /// What `models download id=` takes (`hey-jarvis`).
+        /// What `models download id=` or `wake delete id=` takes (`hey-jarvis`, `hey-computer`, or custom slug).
         var id: String
         var phrase: String
         /// The model's terms in a few words.
         var note: String
         var model: ModelStatus
+        /// `"builtIn"`, `"trainablePreset"`, or `"custom"`.
+        var kind: String
+        var canTrain: Bool
+        var canDelete: Bool
+        var enrollmentCount: Int
+        var recommendedThreshold: Double?
 
         init?(_ json: Any?) {
             guard let json = json as? [String: Any], let id = json["id"] as? String,
@@ -72,13 +82,25 @@ final class VoiceSettingsModel: ObservableObject {
             self.phrase = phrase
             note = json["note"] as? String ?? ""
             self.model = model
+            kind = json["kind"] as? String ?? "builtIn"
+            canTrain = json["canTrain"] as? Bool ?? (kind != "builtIn")
+            canDelete = json["canDelete"] as? Bool ?? (kind == "custom")
+            enrollmentCount = (json["enrollmentCount"] as? NSNumber)?.intValue ?? 0
+            recommendedThreshold = (json["recommendedThreshold"] as? NSNumber)?.doubleValue
         }
 
-        init(id: String, phrase: String, note: String, model: ModelStatus) {
+        init(id: String, phrase: String, note: String, model: ModelStatus, kind: String = "builtIn",
+             canTrain: Bool = false, canDelete: Bool = false, enrollmentCount: Int = 0,
+             recommendedThreshold: Double? = nil) {
             self.id = id
             self.phrase = phrase
             self.note = note
             self.model = model
+            self.kind = kind
+            self.canTrain = canTrain
+            self.canDelete = canDelete
+            self.enrollmentCount = enrollmentCount
+            self.recommendedThreshold = recommendedThreshold
         }
 
         /// Phrases compare as the host does: case, punctuation and spacing aside.
@@ -87,6 +109,86 @@ final class VoiceSettingsModel: ObservableObject {
         static func normalize(_ text: String) -> String {
             text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
                 .filter { !$0.isEmpty }.joined(separator: " ")
+        }
+    }
+
+    /// Background wake-word training state reported by the voice host.
+    struct WakeTrainingInfo: Equatable {
+        var state: String
+        var id: String?
+        var phrase: String?
+        var phase: String?
+        var progress: Double
+        var message: String?
+        var error: String?
+
+        static let idle = WakeTrainingInfo(state: "idle", id: nil, phrase: nil, phase: nil, progress: 0,
+                                           message: nil, error: nil)
+
+        var isRunning: Bool { state == "running" }
+
+        init(state: String, id: String?, phrase: String?, phase: String?, progress: Double,
+             message: String?, error: String?) {
+            self.state = state
+            self.id = id
+            self.phrase = phrase
+            self.phase = phase
+            self.progress = progress
+            self.message = message
+            self.error = error
+        }
+
+        init?(_ json: Any?) {
+            guard let json = json as? [String: Any], let state = json["state"] as? String else { return nil }
+            self.state = state
+            id = json["id"] as? String
+            phrase = json["phrase"] as? String
+            phase = json["phase"] as? String
+            progress = min(max((json["progress"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+            message = json["message"] as? String
+            error = json["error"] as? String
+        }
+    }
+
+    /// Live phrase-quality feedback returned by `wake advice`.
+    struct WakeAdviceInfo: Equatable {
+        var phrase: String
+        var normalized: String
+        var id: String
+        var wordCount: Int
+        var estimatedSyllables: Int
+        var severity: String
+        var isValid: Bool
+        var warnings: [String]
+        var enrollmentCount: Int
+        var enrollments: [String]
+
+        init(phrase: String, normalized: String, id: String, wordCount: Int, estimatedSyllables: Int,
+             severity: String, isValid: Bool, warnings: [String], enrollmentCount: Int, enrollments: [String]) {
+            self.phrase = phrase
+            self.normalized = normalized
+            self.id = id
+            self.wordCount = wordCount
+            self.estimatedSyllables = estimatedSyllables
+            self.severity = severity
+            self.isValid = isValid
+            self.warnings = warnings
+            self.enrollmentCount = enrollmentCount
+            self.enrollments = enrollments
+        }
+
+        init?(_ json: Any?) {
+            guard let json = json as? [String: Any], let id = json["id"] as? String else { return nil }
+            phrase = json["phrase"] as? String ?? ""
+            normalized = json["normalized"] as? String ?? ""
+            self.id = id
+            wordCount = (json["wordCount"] as? NSNumber)?.intValue ?? 0
+            estimatedSyllables = (json["estimatedSyllables"] as? NSNumber)?.intValue ?? 0
+            severity = json["severity"] as? String ?? "invalid"
+            isValid = json["isValid"] as? Bool ?? false
+            warnings = json["warnings"] as? [String] ?? []
+            enrollmentCount = (json["enrollmentCount"] as? NSNumber)?.intValue ?? 0
+            enrollments = json["enrollments"] as? [String] ?? []
         }
     }
 
@@ -263,9 +365,15 @@ final class VoiceSettingsModel: ObservableObject {
     func modelsChanged(_ reply: [String: Any]) {
         if let kokoro = ModelStatus(reply["kokoro"]), kokoro != self.kokoro { self.kokoro = kokoro }
         if let parakeet = ModelStatus(reply["parakeet"]), parakeet != self.parakeet { self.parakeet = parakeet }
-        if let list = reply["wake"] as? [Any] {
+        if let features = ModelStatus(reply["wake-features"]), features != self.wakeFeatures {
+            self.wakeFeatures = features
+        }
+        if let list = (reply["wake"] ?? reply["models"]) as? [Any] {
             let phrases = list.compactMap(WakePhrase.init)
             if phrases != wakePhrases { wakePhrases = phrases }
+        }
+        if let training = WakeTrainingInfo(reply["wakeTraining"] ?? reply["training"]), training != wakeTraining {
+            wakeTraining = training
         }
     }
 
@@ -276,16 +384,154 @@ final class VoiceSettingsModel: ObservableObject {
         return wakePhrases.first { $0.matches(saved) } ?? wakePhrases.first
     }
 
-    func setWakePhrase(_ phrase: String) { set("voice.wakePhrase", phrase) }
+    /// Recommended detection threshold for a wake phrase (`0.53` for built-in models like Hey
+    /// Jarvis; `recommendedThreshold` or `0.70` for bundled Hey Computer and custom MLX models).
+    func recommendedThreshold(forWakePhrase phrase: String) -> Double? {
+        guard let match = wakePhrases.first(where: { $0.matches(phrase) }) else { return nil }
+        return match.recommendedThreshold ?? (match.canTrain ? 0.70 : 0.53)
+    }
+
+    func setWakePhrase(_ phrase: String, then: (() -> Void)? = nil) {
+        guard canEdit, let services else { then?(); return }
+        var updated = VoiceSettingsJSON.setting(settings, "voice.wakePhrase", to: phrase)
+        if let recommended = recommendedThreshold(forWakePhrase: phrase) {
+            updated = VoiceSettingsJSON.setting(updated, "voice.wakeThreshold", to: recommended)
+        }
+        services.sendSettings(updated) { [weak self] reply in
+            guard let self else { return }
+            if reply["ok"] as? Bool == true {
+                self.lastError = nil
+                if let stored = reply["settings"] as? [String: Any] { self.settings = stored }
+            } else {
+                self.lastError = reply["error"] as? String ?? "settings set failed"
+            }
+            then?()
+        }
+    }
 
     /// Downloads a wake phrase's model (`models download id=`); progress arrives as `models` events.
     func downloadWakeModel(_ id: String) { download(id) }
+
+    /// Downloads the shared openWakeWord feature-extraction models needed for local training.
+    func downloadWakeFeatures() { download("wake-features") }
 
     /// Downloads the Kokoro voice; progress arrives as `models` events.
     func downloadKokoro() { download("kokoro") }
 
     /// Downloads the Parakeet speech model dictation needs; progress arrives as `models` events.
     func downloadParakeet() { download("parakeet") }
+
+    /// Asks the voice host to assess a candidate custom wake phrase via `WakePhraseAdvice`.
+    func fetchWakeAdvice(phrase: String, completion: @escaping @MainActor (WakeAdviceInfo?) -> Void) {
+        guard let services else { completion(nil); return }
+        services.perform(.forward("wake", ["action": "advice", "phrase": phrase])) { reply in
+            guard reply["ok"] as? Bool == true else { completion(nil); return }
+            completion(WakeAdviceInfo(reply))
+        }
+    }
+
+    /// Starts low-priority on-Mac training for a custom wake phrase or trainable preset.
+    func trainWakePhrase(phrase: String, id: String? = nil, isPreset: Bool? = nil,
+                         completion: ((String?) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
+        var args = ["action": "train", "phrase": phrase]
+        if let id, !id.isEmpty { args["id"] = id }
+        if let isPreset { args["preset"] = isPreset ? "true" : "false" }
+        services.perform(.forward("wake", args)) { [weak self] reply in
+            if reply["ok"] as? Bool == true {
+                self?.lastError = nil
+                self?.modelsChanged(reply)
+                completion?(nil)
+            } else {
+                let err = reply["error"] as? String ?? "wake training failed"
+                self?.lastError = err
+                completion?(err)
+            }
+        }
+    }
+
+    /// Cancels an active background wake-word training job.
+    func cancelWakeTraining(completion: (() -> Void)? = nil) {
+        guard let services else { completion?(); return }
+        services.perform(.forward("wake", ["action": "cancel"])) { [weak self] reply in
+            if reply["ok"] as? Bool == true { self?.modelsChanged(reply) }
+            completion?()
+        }
+    }
+
+    /// Imports a recorded WAV file as a local enrolment clip for `phrase`.
+    func addWakeEnrollment(phrase: String, id: String? = nil, wavURL: URL,
+                           completion: ((Result<Int, Error>) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(.failure(NSError(domain: "MacHUD.Wake", code: 1,
+                                         userInfo: [NSLocalizedDescriptionKey: err])))
+            return
+        }
+        var args = ["action": "add-enrollment", "phrase": phrase, "path": wavURL.path]
+        if let id, !id.isEmpty { args["id"] = id }
+        services.perform(.forward("wake", args)) { [weak self] reply in
+            if reply["ok"] as? Bool == true {
+                self?.lastError = nil
+                self?.modelsChanged(reply)
+                let count = (reply["enrollmentCount"] as? NSNumber)?.intValue ?? 0
+                completion?(.success(count))
+            } else {
+                let err = reply["error"] as? String ?? "could not save voice sample"
+                self?.lastError = err
+                completion?(.failure(NSError(domain: "MacHUD.Wake", code: 1,
+                                             userInfo: [NSLocalizedDescriptionKey: err])))
+            }
+        }
+    }
+
+    /// Deletes local enrolment recordings for `id` while preserving any trained model weights.
+    func deleteWakeRecordings(id: String, completion: ((String?) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
+        services.perform(.forward("wake", ["action": "delete-recordings", "id": id])) { [weak self] reply in
+            if reply["ok"] as? Bool == true {
+                self?.lastError = nil
+                self?.modelsChanged(reply)
+                completion?(nil)
+            } else {
+                let err = reply["error"] as? String ?? "could not delete recordings"
+                self?.lastError = err
+                completion?(err)
+            }
+        }
+    }
+
+    /// Deletes a custom wake model (or resets a trained preset).
+    func deleteWakeModel(id: String, completion: ((String?) -> Void)? = nil) {
+        guard let services else {
+            let err = "The voice host is not available."
+            lastError = err
+            completion?(err)
+            return
+        }
+        services.perform(.forward("wake", ["action": "delete", "id": id])) { [weak self] reply in
+            if reply["ok"] as? Bool == true {
+                self?.lastError = nil
+                self?.modelsChanged(reply)
+                completion?(nil)
+            } else {
+                let err = reply["error"] as? String ?? "could not delete wake word"
+                self?.lastError = err
+                completion?(err)
+            }
+        }
+    }
 
     private func download(_ id: String) {
         services?.perform(.forward("models", ["action": "download", "id": id])) { [weak self] reply in
@@ -432,7 +678,9 @@ struct VoiceTabView: View {
                 VoiceToggle(model: model, title: "Listen for the wake word", path: "voice.wakeWordEnabled",
                             help: "Keeps the microphone open while on.")
                 if model.bool("voice.wakeWordEnabled"), let problem = model.wakeProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 WakePhraseRows(model: model)
                 // The host stores a detection threshold (higher wakes less often); the slider shows
@@ -521,10 +769,15 @@ struct BrainTabView: View {
     }
 }
 
-/// The wake phrase picker, offering only phrases there is a model for, and the chosen
-/// phrase's model: installed, downloading with progress, or Download, with its terms.
+/// The wake phrase picker, offering built-in presets and user-trained custom phrases, with
+/// download or local training controls and a button to enrol a custom phrase.
 struct WakePhraseRows: View {
     @ObservedObject var model: VoiceSettingsModel
+    @State private var showingEnrollment = false
+
+    private var prerequisitesReady: Bool {
+        model.kokoro?.installed == true && model.wakeFeatures?.installed == true
+    }
 
     var body: some View {
         if let chosen = model.wakePhrase {
@@ -532,25 +785,154 @@ struct WakePhraseRows: View {
                 if let phrase = model.wakePhrases.first(where: { $0.id == id }) { model.setWakePhrase(phrase.phrase) }
             })) {
                 ForEach(model.wakePhrases) { phrase in
-                    Text("\(phrase.phrase)\(phrase.model.installed ? "" : " (not installed)")").tag(phrase.id)
+                    let suffix = phrase.model.installed ? "" : (phrase.canTrain ? " (not trained)" : " (not installed)")
+                    Text("\(phrase.phrase)\(suffix)").tag(phrase.id)
                 }
             }
             LabeledContent("\(chosen.phrase) model") {
-                if chosen.model.installed {
-                    Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else if chosen.model.downloading {
-                    ProgressView(value: chosen.model.progress) { Text("Downloading \(Int(chosen.model.progress * 100))%") }
-                        .frame(maxWidth: 200)
+                if chosen.canTrain {
+                    trainableStatus(for: chosen)
                 } else {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Button("Download (\(chosen.model.size))") { model.downloadWakeModel(chosen.id) }
-                        if let error = chosen.model.error { Text(error).font(.caption).foregroundStyle(.red) }
-                    }
+                    downloadableStatus(for: chosen)
                 }
             }
-            Text(chosen.note).font(.caption).foregroundStyle(.secondary)
+            if chosen.canTrain, model.wakeTraining.isRunning, model.wakeTraining.id == chosen.id {
+                trainingProgressRow
+            }
+            Text(chosen.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if chosen.canTrain, !chosen.model.installed, !prerequisitesReady {
+                prerequisiteHints
+            }
+            if model.wakeTraining.state == "failed", model.wakeTraining.id == chosen.id,
+               let error = model.wakeTraining.error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Use my own phrase…") { showingEnrollment = true }
+                if chosen.canTrain, chosen.enrollmentCount > 0 {
+                    Button("Delete recordings (\(chosen.enrollmentCount))") {
+                        model.deleteWakeRecordings(id: chosen.id)
+                    }
+                    .disabled(model.wakeTraining.isRunning)
+                }
+                if chosen.kind == "custom", chosen.canDelete {
+                    Button("Delete", role: .destructive) {
+                        model.deleteWakeModel(id: chosen.id)
+                    }
+                    .disabled(model.wakeTraining.isRunning && model.wakeTraining.id == chosen.id)
+                }
+            }
+            .sheet(isPresented: $showingEnrollment) {
+                WakeWordEnrollmentView(settingsModel: model)
+            }
         } else {
             LabeledContent("Phrase") { Text("Unknown").foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder
+    private func downloadableStatus(for chosen: VoiceSettingsModel.WakePhrase) -> some View {
+        if chosen.model.installed {
+            Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        } else if chosen.model.downloading {
+            ProgressView(value: chosen.model.progress) { Text("Downloading \(Int(chosen.model.progress * 100))%") }
+                .frame(maxWidth: 200)
+        } else {
+            VStack(alignment: .trailing, spacing: 2) {
+                Button("Download (\(chosen.model.size))") { model.downloadWakeModel(chosen.id) }
+                if let error = chosen.model.error { Text(error).font(.caption).foregroundStyle(.red) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trainableStatus(for chosen: VoiceSettingsModel.WakePhrase) -> some View {
+        if model.wakeTraining.isRunning, model.wakeTraining.id == chosen.id {
+            HStack(spacing: 8) {
+                Text("Training \(Int(model.wakeTraining.progress * 100))%")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Cancel") { model.cancelWakeTraining() }
+            }
+        } else if chosen.model.installed {
+            if model.wakeFeatures?.installed == false {
+                if model.wakeFeatures?.downloading == true {
+                    ProgressView(value: model.wakeFeatures?.progress ?? 0) {
+                        Text("Downloading \(Int((model.wakeFeatures?.progress ?? 0) * 100))%")
+                    }
+                    .frame(maxWidth: 200)
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Button("Download wake features (\(model.wakeFeatures?.size ?? "2.4 MB"))") {
+                            model.downloadWakeFeatures()
+                        }
+                        if let error = model.wakeFeatures?.error {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Button("Retrain") {
+                        model.trainWakePhrase(phrase: chosen.phrase, id: chosen.id,
+                                              isPreset: chosen.kind == "trainablePreset")
+                    }
+                    .disabled(model.wakeTraining.isRunning || !prerequisitesReady)
+                }
+            }
+        } else {
+            Button("Train on this Mac") {
+                model.trainWakePhrase(phrase: chosen.phrase, id: chosen.id,
+                                      isPreset: chosen.kind == "trainablePreset")
+            }
+            .disabled(model.wakeTraining.isRunning || !prerequisitesReady)
+        }
+    }
+
+    private var trainingProgressRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: model.wakeTraining.progress)
+                .frame(maxWidth: .infinity)
+            Text(model.wakeTraining.message ?? "Training \(Int(model.wakeTraining.progress * 100))%…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var prerequisiteHints: some View {
+        HStack(spacing: 8) {
+            if model.kokoro?.installed != true {
+                if model.kokoro?.downloading == true {
+                    Text("Downloading Kokoro (\(Int((model.kokoro?.progress ?? 0) * 100))%)…")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button("Download Kokoro voice") { model.downloadKokoro() }
+                        .controlSize(.small)
+                }
+            }
+            if model.wakeFeatures?.installed != true {
+                if model.wakeFeatures?.downloading == true {
+                    Text("Downloading wake features (\(Int((model.wakeFeatures?.progress ?? 0) * 100))%)…")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button("Download wake features (\(model.wakeFeatures?.size ?? "2.4 MB"))") {
+                        model.downloadWakeFeatures()
+                    }
+                    .controlSize(.small)
+                }
+            }
         }
     }
 }

@@ -54,15 +54,15 @@ Each tool carries `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentH
 
 | Tool | Arguments | MacHUD commands |
 |---|---|---|
-| `machud_status` | | `apps`, `panels`, `screens`, `loadouts`, `status`, `widgets`, `tooldock`, `park list`, `voice status` and `voice state`: `apps[] {app, name, health, running, outdated, outdatedReason?, olderContract, actions[], panels[] {id, title, kind, visible, capabilities, actions}, widgets?[]}` (`panels` hover and windowed only, `widgets` the widget types it serves), `screens[] {index, name, main, builtin, w, h, spaces, currentSpace}`, `loadouts` (as `list_loadouts`'s `loadouts`; `loadoutsHeldBack` and `loadoutsHeldBackNote` as its `heldBack` and `heldBackNote`), `widgets {editing, revealed, placed[] {instance, app, type, size, display, layer, missingType?, problem?}}`, `toolDock {enabled, position, visible, autoHide, screenName}`, `parked[]`, `voice {status, connected, muted, phase, brainAvailable, brainProblem, sessionKey, sessionProvider, wakeListening}`. A part MacHUD cannot give is named in `unavailable {part: why}`; MacHUD not running fails the call |
+| `machud_status` | | `apps`, `panels`, `screens`, `loadouts`, `status`, `widgets`, `tooldock`, `park list`, `voice status` and `voice state`: `apps[] {app, name, health, running, outdated, outdatedReason?, olderContract, actions[], commands?[], panels[] {id, title, kind, visible, capabilities, actions}, widgets?[]}` (`panels` hover and windowed only, `commands` as `list_app_actions` gives them for apps declaring manifest commands, `widgets` the widget types it serves), `screens[] {index, name, main, builtin, w, h, spaces, currentSpace}`, `loadouts` (as `list_loadouts`'s `loadouts`; `loadoutsHeldBack` and `loadoutsHeldBackNote` as its `heldBack` and `heldBackNote`), `widgets {editing, revealed, placed[] {instance, app, type, size, display, layer, missingType?, problem?}}`, `toolDock {enabled, position, visible, autoHide, screenName}`, `parked[]`, `voice {status, connected, muted, phase, brainAvailable, brainProblem, sessionKey, sessionProvider, wakeListening}`. A part MacHUD cannot give is named in `unavailable {part: why}`; MacHUD not running fails the call |
 | `machud_diagnose` | | `diagnose`: `{path, anomalies[]}`. Saves a snapshot of where every MacHUD-family window really is (the window server's and AppKit's view, displays and desktops, full-screen windows, and the tool dock's, widgets' and voice host's state without dictated or reply text) to `~/Library/Logs/MacHUD/diagnose-<timestamp>.json` and lists what looks wrong. Call it before restarting anything. Changes nothing on screen or in any setting (not `readOnlyHint`: it writes the file and keeps the newest 20). See API.md, Diagnostics |
 | `list_loadouts` | | `loadouts`, `status`: `loadouts[] {name, layout?, windows, screens?, hud, hotkey?, startup, lastApplied}` (`lastApplied` is `status`'s `activeLoadout`), and `heldBack` / `heldBackNote` when MacHUD leaves out loadouts that span several desktops or displays (multi-desktop loadouts off) |
 | `apply_loadout` | `name`, `clear?`, `screen?`, `dry_run?` | `apply loadout= [clear=1] [screen=] [plan=1]`: arranges one screen, the display the pointer is on (or `screen`), on the desktop showing, then the loadout's HUD part |
 | `capture_loadout` | `name`, `all_screens?` (experimental), `screen?`, `hud?` (`none` the default, `include`, `only`) | `capture name= [screens=all \| screen=] [hud=1 \| hud=only]`: saves the screen the user is looking at, the display the pointer is on (or `screen`), as it is on the desktop showing, replacing a loadout of that name |
-| `show_panel` / `hide_panel` | `app`, `panel?` | `summon` / `dismiss id=<app>/<panel>` (the tool dock's show and hide: remembered frames, hover panels by their button) |
-| `toggle_panel` | `app`, `panel?` | `panels`, then `summon` or `dismiss` by the panel's `visible` |
-| `list_app_actions` | `app` | none (the apps last read): `{app, name, health, running, outdated, outdatedReason?, olderContract, actions[], panels[] {id, title, kind, capabilities, actions}, widgets?[]}` |
-| `app_action` | `app`, `verb`, `args?` (an object; values sent as strings) | `apps perform app= verb= <args>`. `verb` must be one of the app's action verbs, else a tool error that lists them; `args` may not use `action`, `_`, `perform`, `app`, `verb` or `name` |
+| `show_panel` / `hide_panel` | `app`, `panel?` | `summon id=<app>/<panel> reason=hover` / `dismiss id=<app>/<panel>` (the tool dock's show and hide: remembered frames, hover panels by their button; `reason=hover` keeps showing a panel from taking keyboard focus) |
+| `toggle_panel` | `app`, `panel?` | `panels`, then `summon id=<app>/<panel> reason=hover` or `dismiss id=<app>/<panel>` by the panel's `visible` |
+| `list_app_actions` | `app` | none (the apps last read): `{app, name, health, running, outdated, outdatedReason?, olderContract, actions[], commands?[] {id, title, help?, input? {arg, placeholder?}, confirm, trigger, palette, runnable, notRunnableReason?}, panels[] {id, title, kind, capabilities, actions}, widgets?[]}`. For apps declaring manifest `commands`, `commands` lists `usableCommands` with `agents: true` (marking `trigger: "hold"` commands `runnable: false`); `actions` omits verbs backed by `agents: false` or hold-only commands. Apps without `commands` omit `commands` and list their legacy action verbs |
+| `app_action` | `app`, `verb` (command id or action verb), `args?` (an object; values sent as strings), `confirmed?` (boolean, default `false`) | Command ids route through `HUDCommand.request(origin: .palette, …)`: action commands send `apps perform app= verb= <args>` (fixed command `args` plus optional `input.arg`), panel commands send `summon id=<app>/<panel> reason=hover` (no focus steal). Bare verbs send `apps perform app= verb= <args>`. Commands with `agents: false` and `trigger: "hold"` (and bare verbs backing them) are refused; `confirm: true` commands (and bare verbs backing them) require `confirmed: true`. Command ids accept only their declared `input.arg` (or no args); bare verb `args` may not use `action`, `_`, `perform`, `app`, `verb` or `name` |
 | `tool_dock` | `action?` (`state`, `show`, `hide`, `position`), `position?` (the eight `HUDDockPosition`s), `screen?` | `tooldock action=…` |
 | `park_window` | exactly one of `region`, `window`, `app` (+ `title?`); `edge?`, `peek?` | `park id=<region> \| window= \| app= [title=] [edge=] [peek=]` |
 | `unpark` | `id?` | `unpark [id=]` |
@@ -76,10 +76,15 @@ Each tool carries `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentH
 
 `app` is an app's bundle id (the schema's `enum` lists the discovered apps) or its name. `panel`
 defaults to the app's first panel and may be the panel id or title; only hover and windowed
-panels count (an app that serves only widgets has none, and the panel tools say so). An app's **action verbs** are
-its manifest panels' `verbs` minus the panel verbs every app handles through `panel` (`show`,
-`hide`, `toggle`, `frame`, `mode`). An app not in the list last read from MacHUD is looked up once
-more before the call fails.
+panels count (an app that serves only widgets has none, and the panel tools say so). An app's
+**commands** are the usable commands its manifest declares with `agents: true`; `trigger: "hold"`
+commands are listed with `runnable: false` and refused by `app_action`. An app's **action verbs**
+are its manifest panels' `verbs` minus the panel verbs every app handles through `panel` (`show`,
+`hide`, `toggle`, `frame`, `mode`) and minus verbs backed by `agents: false` or hold-only commands.
+Any command with `confirm: true`, and any bare verb that backs a `confirm: true` command, requires
+`confirmed: true` in `app_action`. Showing a panel from MCP (`show_panel`, `toggle_panel`, or a
+panel command through `app_action`) sends `summon` with `reason=hover` so it does not take keyboard
+focus. An app not in the list last read from MacHUD is looked up once more before the call fails.
 
 ## Loadouts
 
@@ -109,7 +114,8 @@ displays or desktops (listed, applied and previewed), and `capture_loadout` with
 ## The tool list follows the apps
 
 The descriptions of `show_panel`, `hide_panel`, `toggle_panel`, `list_app_actions` and
-`app_action` name the discovered apps (and `app_action` their action verbs), and `app` is an
+`app_action` name the discovered apps (and `app_action` their runnable command ids and unblocked
+action verbs, omitting `agents: false` and hold-only entries), and `app` is an
 `enum` of their ids. At start the server reads `apps` once, then follows MacHUD's `subscribe`
 stream of `state` events (pushed on every panel change and whenever an app is discovered,
 announced or forgotten). 0.3 s after events settle it reads `apps` again; when the apps differ and

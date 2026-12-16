@@ -43,14 +43,45 @@ final class MacHUDServices: NSObject {
                                       socketPath: app.socketPath,
                                       bundleSchema: HUDSettingsSchema.load(manifest: app.manifest, bundleURL: app.bundleURL),
                                       isRunning: externals.supervisor.record(app.id)?.health == .running,
-                                      canLaunch: true))
+                                      canLaunch: true,
+                                      bundleURL: app.bundleURL,
+                                      commands: app.manifest.usableCommands,
+                                      searchSpec: app.manifest.search))
         }
         return out
     }
 
+    /// Wires the Search settings page against `config`.
+    func configureSettingsPages(config: @escaping () -> Config) {
+        let searchTab = SearchTabModel(
+            config: config,
+            sources: { [weak self] in self?.settingsSources() ?? [] }
+        )
+        searchTab.reload()
+        settingsWindow.model.searchTab = searchTab
+    }
+
+    /// Binds the Settings window's Shortcuts page and per-app command shortcut displays to the
+    /// live `ShortcutRegistry`.
+    func bindShortcuts(_ registry: ShortcutRegistry) {
+        let dataSource = LiveShortcutsDataSource(
+            registry: registry,
+            symbols: { [weak self] in
+                var map: [String: String] = [:]
+                for app in self?.externals.apps ?? [] {
+                    map[app.id] = app.manifest.appSymbol
+                }
+                return map
+            }
+        )
+        let model = ShortcutsTabModel(dataSource: dataSource)
+        model.reload()
+        settingsWindow.model.shortcuts = model
+    }
+
     // MARK: - Control
 
-    /// `settings-window show|hide|toggle|state [tab=<id, name, voice, brain or apps>] [activate=0]`. `show`
+    /// `settings-window show|hide|toggle|state [tab=<id, name, general, shortcuts, search, loadouts, voice, brain or apps>] [activate=0]`. `show`
     /// answers once every tab has loaded, with what each tab shows.
     func registerControl(_ control: HUDSocketServer) {
         control.register("settings-window") { [weak self] args, done in

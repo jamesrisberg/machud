@@ -13,6 +13,7 @@ import VoiceKit
 @MainActor
 final class WakeWordListener: WakeDriving {
     typealias DetectorFactory = @MainActor (WakeModel, URL) throws -> WakeDetector
+    typealias CustomDetectorFactory = @MainActor (CustomWakeRecord, URL, URL) throws -> WakeDetector
     typealias SourceFactory = @MainActor () -> WakeAudioSource
 
     var onWake: ((WakeDetection, Bool) -> Void)?
@@ -21,8 +22,10 @@ final class WakeWordListener: WakeDriving {
 
     private let modelsRoot: URL
     private let makeDetector: DetectorFactory
+    private let makeCustomDetector: CustomDetectorFactory
     private let makeSource: SourceFactory
     private let isInstalled: (WakeModel, URL) -> Bool
+    private let resolveFeatures: (URL) -> URL?
     private let now: @MainActor () -> TimeInterval
     /// The listener built for `listenerKey`, kept while stopped.
     private var listener: WakeListener?
@@ -30,7 +33,8 @@ final class WakeWordListener: WakeDriving {
     /// Between `start` and `stop`: only then is a detection from `listener` current.
     private var running = false
 
-    /// What a listener is built for: the phrase's model and the settings it scores with.
+    /// What a listener is built for: the phrase's model (plus revision for custom models) and the
+    /// settings it scores with.
     private struct ListenerKey: Equatable {
         var model: String
         var threshold: Double
@@ -38,20 +42,26 @@ final class WakeWordListener: WakeDriving {
     }
 
     /// - Parameters:
-    ///   - modelsRoot: the folder wake models are downloaded under (`WakeModel.directory(in:)`).
-    ///   - makeDetector: the detector for an installed model's folder (openWakeWord).
+    ///   - modelsRoot: the folder wake models are downloaded or trained under.
+    ///   - makeDetector: the detector for an installed built-in model's folder (openWakeWord).
+    ///   - makeCustomDetector: the detector for a locally trained custom/preset model (`NativeWakeEngine`).
     ///   - makeSource: the audio for one listener (the microphone).
-    ///   - isInstalled: whether a model's folder is complete and verified.
+    ///   - isInstalled: whether a built-in model's folder is complete and verified.
+    ///   - resolveFeatures: resolves the folder containing `melspectrogram.onnx` and `embedding_model.onnx`.
     ///   - now: seconds on a monotonic clock, for the quiet period after a re-arm.
     init(modelsRoot: URL,
          makeDetector: @escaping DetectorFactory = WakeWordListener.openWakeWordDetector,
+         makeCustomDetector: @escaping CustomDetectorFactory = WakeWordListener.nativeCustomDetector,
          makeSource: @escaping SourceFactory = { MicrophoneWakeSource() },
          isInstalled: @escaping (WakeModel, URL) -> Bool = { ModelStore.isInstalled($0.manifest, in: $1) },
+         resolveFeatures: @escaping (URL) -> URL? = { WakeModels.resolvedFeaturesDirectory(in: $0) },
          now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.modelsRoot = modelsRoot
         self.makeDetector = makeDetector
+        self.makeCustomDetector = makeCustomDetector
         self.makeSource = makeSource
         self.isInstalled = isInstalled
+        self.resolveFeatures = resolveFeatures
         self.now = now
     }
 
@@ -60,17 +70,53 @@ final class WakeWordListener: WakeDriving {
                               phrase: model.phrase, model: model.id)
     }
 
+    static func nativeCustomDetector(record: CustomWakeRecord, featuresDirectory: URL, weightsURL: URL) throws -> WakeDetector {
+        InProcessWakeDetector(engine: try NativeWakeEngine(featuresDirectory: featuresDirectory, weightsURL: weightsURL),
+                              phrase: record.phrase, model: record.id)
+    }
+
     func start(_ settings: VoiceSettings) {
-        guard let model = WakeModels.model(forPhrase: settings.wakePhrase) else {
-            release()
-            return unavailable("There is no wake model for “\(settings.wakePhrase)” yet.")
+        let customStore = CustomWakeStore(modelsRoot: modelsRoot)
+        if let record = customStore.trainedRecord(forPhrase: settings.wakePhrase),
+           let weightsURL = customStore.resolvedWeightsURL(forID: record.id)
+        {
+            guard let featuresDir = resolveFeatures(modelsRoot) else {
+                release()
+                return unavailable("Download the wake feature models to use “\(record.phrase)”.")
+            }
+            let sourceTag = customStore.hasLocalWeights(forID: record.id) ? "local" : "bundled"
+            let revision = Int64(record.updatedAt.timeIntervalSince1970 * 1000)
+            let key = ListenerKey(model: "custom:\(record.id):\(sourceTag):\(revision)",
+                                  threshold: settings.wakeThreshold, frames: settings.wakeFrames)
+            startResolved(key: key, label: record.phrase) {
+                try makeCustomDetector(record, featuresDir, weightsURL)
+            }
+            return
         }
-        let directory = model.directory(in: modelsRoot)
-        guard isInstalled(model, directory) else {
-            release()
-            return unavailable("Download the \(model.phrase) model to use the wake word.")
+
+        if let model = WakeModels.model(forPhrase: settings.wakePhrase) {
+            let directory = model.directory(in: modelsRoot)
+            guard isInstalled(model, directory) else {
+                release()
+                return unavailable("Download the \(model.phrase) model to use the wake word.")
+            }
+            let key = ListenerKey(model: model.id, threshold: settings.wakeThreshold, frames: settings.wakeFrames)
+            startResolved(key: key, label: model.phrase) {
+                try makeDetector(model, directory)
+            }
+            return
         }
-        let key = ListenerKey(model: model.id, threshold: settings.wakeThreshold, frames: settings.wakeFrames)
+
+        if TriggerPhrase.normalize(settings.wakePhrase) == TriggerPhrase.normalize(WakeModels.heyComputerPhrase) {
+            release()
+            return unavailable("Train the \(WakeModels.heyComputerPhrase) model to use the wake word.")
+        }
+
+        release()
+        unavailable("There is no wake model for “\(settings.wakePhrase)” yet.")
+    }
+
+    private func startResolved(key: ListenerKey, label: String, buildDetector: () throws -> WakeDetector) {
         if let listener, listenerKey == key {
             // Stopped, failed, or already listening (then this changes nothing).
             running = true
@@ -80,9 +126,9 @@ final class WakeWordListener: WakeDriving {
         release()
         let detector: WakeDetector
         do {
-            detector = try makeDetector(model, directory)
+            detector = try buildDetector()
         } catch {
-            return unavailable("The \(model.phrase) model could not load: \(error.localizedDescription)")
+            return unavailable("The \(label) model could not load: \(error.localizedDescription)")
         }
         let source = makeSource()
         let listener = WakeListener(detector: detector, source: source, threshold: key.threshold,

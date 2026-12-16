@@ -26,9 +26,11 @@ apps that make up the rest of the HUD:
   Holding it also brings up your HUD: the tool dock and the desktop widgets come up with the wheel.
 - **Tool dock**: a Dock-like strip of the sibling apps (**⌃⌥D**, or hold **⌃⌥Space**).
 - **Search bar**: an Alfred-style bar that launches apps (of similar matches, the one you launch
-  most first), opens files Spotlight finds, applies or previews loadouts by name and inserts
-  Stash's snippets, all from the keyboard. A quick tap of **⌃⌥Space** opens it, as does its own
-  hotkey when you set one (`hotkeys.search`, e.g. ⌘Space) or `machud search show`
+  most first), runs commands from any discovered MacHUD app (with inline argument input and
+  confirmation), opens files Spotlight finds, applies or previews loadouts by name, and mixes in
+  live search results (with image thumbnails) from running apps such as Stash and Scratch, all
+  from the keyboard. A quick tap of **⌃⌥Space** opens it, as does its own hotkey when you set one
+  (`hotkeys.search`, e.g. ⌘Space) or `machud search show`
   ([docs/API.md#search-bar](docs/API.md#search-bar)).
 - **Widgets**: glass tiles on the desktop that any sibling can serve (widgetHUD's clock and weather,
   calHUD's calendar, serversHUD's running dev servers, Stash's latest clips), placed on a grid, under your windows until **⌃⌥W** raises them.
@@ -92,7 +94,11 @@ permissions request=1` shows every missing prompt (Accessibility and Automation)
 | ⌃⌥W | Raise the desktop widgets above your windows; again or Esc lowers them |
 | ⌃⌥B | Collapse / expand the menu bar (when menu bar management is on) |
 
-Each loadout can also have its own hotkey. All hotkeys live in `layouts.json`.
+Each loadout can also have its own hotkey. MacHUD hosts all sibling app shortcuts from their
+manifests (`machud.json`) and stores any overrides in `layouts.json` under `shortcuts`, refusing
+clashes across the family and with enabled macOS shortcuts such as Spotlight's ⌘Space
+(`machud shortcuts list|set|clear`; see [docs/API.md#shortcuts](docs/API.md#shortcuts)). When
+MacHUD is not running, each app falls back to its manifest defaults.
 
 ### Snapping
 
@@ -444,7 +450,7 @@ One JSON object per line in, one out: `{"command": "ping", "args": {}}` →
   `menuBar.enabled`, `menuBar.autoCollapseSeconds`, `toolDock.*`,
   `experimental.multiDesktopLoadouts` (see
   [Multi-desktop loadouts](#multi-desktop-loadouts-experimental)).
-- Files: `~/.config/machud/layouts.json` (layouts, loadouts, hotkeys, `apps`,
+- Files: `~/.config/machud/layouts.json` (layouts, loadouts, hotkeys, `shortcuts`, `apps`,
   `toolDock`, `menuBar`, `spaces`, `experimental`, `startupLoadout`; hot-reloaded) and
   `~/.config/machud/state/`. See [docs/API.md#files](docs/API.md#files).
 
@@ -510,7 +516,7 @@ MACHUD_SOCKET=/tmp/machud-try.sock scripts/machud quit
 | `MACHUD_VOICE_CONVERSATION_FILE` | Where the voice host keeps the conversation with the agent (default `~/Library/Application Support/MacHUD/Voice/conversation.json`), with the take journal beside it (`takes.jsonl`, or `<name>-takes.jsonl` beside `<name>-conversation.json`, or `<file name without its extension>-takes.jsonl` beside a conversation file with any other name) |
 | `SPEAKFREE_CONFIG_DIR` | SpeakFree's config folder the voice host reads (`saveRecordings`) and shares history into (default `~/.config/speakfree`) |
 | `MACHUD_VOICE_KEYCHAIN_SERVICE` | The Keychain service the voice host keeps the Grok key under |
-| `MACHUD_STASH_SOCKET` | The Stash socket the search bar asks for snippets. An isolated copy without it asks no Stash |
+| `MACHUD_APP_SEARCH` | `1`: allow an isolated instance with standard app directories to query running apps' `search` verb. An isolated copy with `apps.standardDirectories: false` queries its own discovered apps automatically |
 | `MACHUD_ALFRED_DB` | The Alfred `knowledge.alfdb` the search bar seeds its launch counts from, read-only. An isolated copy without it reads none |
 | `MACHUD_VOICE_LIVE` | `1`: an isolated copy runs its voice host with the microphone, brain, orb, sound and the real models folder |
 | `MACHUD_VOICE_PARENT_PIPE` | Set by MacHUD for the voice host: it exits when MacHUD's end of its stdin closes |

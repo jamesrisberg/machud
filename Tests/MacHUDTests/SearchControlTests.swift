@@ -1,4 +1,5 @@
 import XCTest
+import HUDKit
 @testable import MacHUDCore
 
 @MainActor
@@ -10,22 +11,27 @@ final class FakeAppSource: AppSource {
 }
 
 @MainActor
-final class FakeSnippetSource: SnippetSource {
-    var hits: [SnippetHit]
+final class FakeAppSearchSource: AppSearchSource {
+    var hits: [AppSearchHit]
     var queries: [String] = []
-    var inserted: [String] = []
-    var insertReply: [String: Any] = ["ok": true, "pasted": true]
-    init(_ hits: [SnippetHit] = []) { self.hits = hits }
-    func list(query: String, limit: Int, completion: @escaping ([SnippetHit]) -> Void) {
-        queries.append(query)
-        // Stash filters by name, keyword and text.
-        let q = query.lowercased()
-        let hits = hits.filter { hit in [hit.name, hit.keyword, hit.preview].contains { $0.lowercased().contains(q) } }
-        DispatchQueue.main.async { completion(Array(hits.prefix(limit))) }
+    init(_ hits: [AppSearchHit] = []) { self.hits = hits }
+
+    var providerIDs: [String] {
+        var seen: Set<String> = []
+        return hits.map(\.provider.appID).filter { seen.insert($0).inserted }
     }
-    func insert(id: String, completion: @escaping ([String: Any]) -> Void) {
-        inserted.append(id)
-        completion(insertReply)
+
+    func search(query: String, limit: Int, onAppResults: @escaping (String, [AppSearchHit]) -> Void) {
+        queries.append(query)
+        let q = query.lowercased()
+        let grouped = Dictionary(grouping: hits, by: \.provider.appID)
+        let ids = providerIDs
+        for id in ids {
+            let matching = (grouped[id] ?? []).filter { hit in
+                [hit.result.title, hit.result.subtitle ?? ""].contains { $0.lowercased().contains(q) }
+            }
+            DispatchQueue.main.async { onAppResults(id, Array(matching.prefix(limit))) }
+        }
     }
 }
 
@@ -66,7 +72,7 @@ final class FakeSearchBar: SearchBarPresenting {
 @MainActor
 final class SearchControlTests: XCTestCase {
     private var apps: FakeAppSource!
-    private var snippets: FakeSnippetSource!
+    private var appSearch: FakeAppSearchSource!
     private var files: FakeFileSearch!
     private var bar: FakeSearchBar!
     private var control: SearchControl!
@@ -76,7 +82,14 @@ final class SearchControlTests: XCTestCase {
                               AppEntry(path: "/Applications/Slack.app", name: "Slack", fileName: "Slack"),
                               AppEntry(path: "/Applications/Safari Technology Preview.app", name: "Safari Technology Preview",
                                        fileName: "Safari Technology Preview")])
-        snippets = FakeSnippetSource([SnippetHit(id: "s1", name: "Safari bookmarklet", keyword: "sbm", collection: "Default", preview: "javascript:…")])
+        let stash = AppSearchProvider(appID: "xyz.machud.stash", appName: "Stash",
+                                      bundlePath: "/Applications/Stash.app", socketPath: "/tmp/s.sock", searchTitle: "Stash")
+        appSearch = FakeAppSearchSource([
+            AppSearchHit(provider: stash,
+                         result: HUDSearchResult(id: "s1", title: "Safari bookmarklet", subtitle: "sbm · Default",
+                                                 kind: "snippet", action: "paste", args: ["id": "s1"], score: 0.85),
+                         order: 0)
+        ])
         files = FakeFileSearch([FileHit(path: "/Users/u/safari notes.md", name: "safari notes.md")])
         bar = FakeSearchBar()
         makeControl()
@@ -84,7 +97,8 @@ final class SearchControlTests: XCTestCase {
 
     private func makeControl() {
         let engine = SearchEngine(apps: apps, counts: { ["/Applications/Safari Technology Preview.app": 3] },
-                                  loadouts: { ["Safari research", "Code"] }, snippets: snippets, files: files)
+                                  loadouts: { ["Safari research", "Code"] }, commands: { [] },
+                                  appSearch: appSearch, files: files)
         control = SearchControl(engine: engine, bar: bar)
     }
 
@@ -96,12 +110,11 @@ final class SearchControlTests: XCTestCase {
     }
 
     func testQueryRepliesWithRankedResultsOfEveryKind() throws {
-        // `machud search query text=saf` arrives as `_: query, query: 1, text: saf`.
         let reply = handle(["_": "query", "query": "1", "text": "saf"])
         XCTAssertEqual(reply["ok"] as? Bool, true)
         XCTAssertEqual(reply["query"] as? String, "saf")
         let results = try XCTUnwrap(reply["results"] as? [[String: Any]])
-        XCTAssertEqual(results.map { $0["kind"] as? String }, ["app", "app", "loadout", "snippet", "file"])
+        XCTAssertEqual(results.map { $0["kind"] as? String }, ["app", "app", "loadout", "appResult", "file"])
         XCTAssertEqual(results.map { $0["title"] as? String },
                        ["Safari Technology Preview", "Safari", "Safari research", "Safari bookmarklet", "safari notes.md"],
                        "launch counts lift an equal match; files come last")
@@ -111,7 +124,7 @@ final class SearchControlTests: XCTestCase {
         XCTAssertNotNil(first["score"] as? Int)
         XCTAssertEqual(first["rank"] as? Int, 1)
         XCTAssertEqual(results.last?["rank"] as? Int, 5)
-        XCTAssertEqual(snippets.queries, ["saf"])
+        XCTAssertEqual(appSearch.queries, ["saf"])
         XCTAssertEqual(files.queries, ["saf"])
     }
 

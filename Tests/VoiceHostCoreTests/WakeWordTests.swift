@@ -602,7 +602,12 @@ final class WakeWordTests: XCTestCase {
         settings.wakePhrase = "Hey Computer"
         listener.start(settings)
         XCTAssertEqual(problems.last,
-                       WakeFailure(reason: "There is no wake model for “Hey Computer” yet.", retryable: false),
+                       WakeFailure(reason: "Download the wake feature models to use “Hey Computer”.", retryable: false),
+                       "Hey Computer ships bundled and needs the shared wake feature models to run")
+        settings.wakePhrase = "Hey Unknown"
+        listener.start(settings)
+        XCTAssertEqual(problems.last,
+                       WakeFailure(reason: "There is no wake model for “Hey Unknown” yet.", retryable: false),
                        "neither is fixed by trying again")
     }
 

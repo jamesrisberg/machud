@@ -751,4 +751,19 @@ final class VoiceControlTests: XCTestCase {
         XCTAssertTrue(model.workspaceIsDefault)
         XCTAssertEqual(model.string("brain.workspacePath"), "", "the stored choice stays empty")
     }
+
+    func testWakeVerbParsesAndForwardsCustomWakeCommands() throws {
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "wake": "1"]),
+                       .forward("wake", ["action": "status"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "advice": "1", "phrase": "Hey Lantern"]),
+                       .forward("wake", ["action": "advice", "phrase": "Hey Lantern"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "train": "1", "phrase": "Hey Computer"]),
+                       .forward("wake", ["action": "train", "phrase": "Hey Computer"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "cancel": "1"]),
+                       .forward("wake", ["action": "cancel"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "delete-recordings": "1", "id": "hey-lantern"]),
+                       .forward("wake", ["action": "delete-recordings", "id": "hey-lantern"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "delete": "1", "id": "hey-lantern"]),
+                       .forward("wake", ["action": "delete", "id": "hey-lantern"]))
+    }
 }

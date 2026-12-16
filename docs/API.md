@@ -336,22 +336,23 @@ magickHUD and serversHUD, not MacHUD panels.
 
 ## Search bar
 
-A keyboard-first bar for launching apps, finding files, inserting snippets and applying
-loadouts. A quick tap of the wheel's hotkey (`hotkeys.loadoutMenu`, within
-`hotkeys.tapMilliseconds`) opens it, as do its own hotkey (`hotkeys.search`, off unless set; it
-also closes the open bar) and `search show`. It opens centred on the screen with the pointer, with its field focused, without
-making MacHUD the active app (the app you were in stays frontmost), and closes on Esc, when it
-loses the keyboard, and before a row runs.
+A keyboard-first bar for launching apps, running family app commands, finding files, opening
+results from running apps, and applying loadouts. A quick tap of the wheel's hotkey
+(`hotkeys.loadoutMenu`, within `hotkeys.tapMilliseconds`) opens it, as do its own hotkey
+(`hotkeys.search`, off unless set; it also closes the open bar) and `search show`. It opens
+centred on the screen with the pointer, with its field focused, without making MacHUD the active
+app (the app you were in stays frontmost), and closes on Esc, when it loses the keyboard, and
+before a row runs.
 
 | Command | Args | Effect |
 | --- | --- | --- |
 | `search` (or `search state`) | | `visible`, `query` |
 | `search show` | `query=` (optional) | opens the bar with that text typed (empty without it); answers like `state` |
 | `search hide` | | closes it |
-| `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `loadout` (`id` the name), `snippet` (`id` Stash's snippet id) or `file` (`id` the path). Waits up to 2 s for Stash and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
+| `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
 | `search snapshot` | `path=<png>`, `query=` (optional, default the bar's) | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
 
-Rows, each with an icon, a title, a subtitle and its kind:
+Rows, each with an icon (or image thumbnail), a title, a subtitle and its kind:
 
 - **Apps**: the `.app` bundles in /Applications, /System/Applications and ~/Applications and
   their subfolders, plus the apps Spotlight finds in your home folder (not in ~/Library, hidden
@@ -359,18 +360,26 @@ Rows, each with an icon, a title, a subtitle and its kind:
   outside the app folders (build folders) show as one row: the one you launch most. The index
   is rebuilt in the background when the bar opens and it is over a minute old; a Spotlight
   listing that takes over 10 s is stopped, and the apps found before stay.
+- **Commands**: every usable command with `palette: true` from every discovered sibling app's
+  manifest (`machud.json`), mixed directly into results with no prefix mode, matching on title,
+  app name and `keywords`. Each row shows the app's icon and effective shortcut. Running an
+  `input` command switches the bar into an inline argument field (title chip and placeholder);
+  running a `confirm` command asks inline before executing. Running a command yields activation
+  (`NSApp.yieldActivation(to:)`) before writing the request (`origin: .palette`), launching the
+  app first if needed.
 - **Loadouts** by name: the ones the wheel offers.
-- **Snippets** from Stash: `snippets list query= limit=8` on the socket MacHUD's supervisor
-  recorded for Stash (`xyz.machud.stash`), asked only of a running Stash. The bar and
-  `search query` each keep one request out at a time (a query typed while one waits replaces
-  the one queued behind it, never the other's). No Stash, or one without
-  the verb, means no snippet rows and no error. An isolated instance asks no Stash unless
-  `MACHUD_STASH_SOCKET` names a socket.
+- **App results**: queried over the `search` verb (`q=`, `limit=8`) from every **running**
+  discovered app whose manifest declares `search`, never launching an app, with a short per-app
+  timeout (0.4 s) and at most one in-flight request per app. Rows merge progressively as each app
+  answers; rows with `score` (0–1) rank across apps, while rows without `score` preserve the app's
+  order. Rows with `image` display a downsampled thumbnail; opening a row yields activation and
+  sends `HUDSearchResult.request()`. An isolated instance queries no live apps unless
+  `apps.standardDirectories` is `false` or `MACHUD_APP_SEARCH` is set.
 - **Files**: Spotlight by name in your home folder (not ~/Library, hidden folders or
   `node_modules`, and not apps), asked once typing pauses for 0.15 s and at least two
   characters are typed. Files you have opened before come first.
 
-Apps, loadouts and snippets are ranked together, files below them (at most 8 and 5 rows). A
+Apps, commands, loadouts and app results are ranked together, files below them (at most 8 and 5 rows). A
 name matches the query whole, at its start, at a word's start (camel case counts: "hud" in
 MacHUD), by its words' initials ("vsc"), with every word of a several-word query at a word's
 start, anywhere, or letter by letter in order, best first: tiers 100 points apart, a match
@@ -383,23 +392,56 @@ real path. The first time it runs, MacHUD adds the per-app launch counts in Alfr
 (`~/Library/Application Support/Alfred/Databases/knowledge.alfdb`). Alfred's file is opened
 read-only and never written: SQLite copies it into memory as one consistent snapshot, and only a
 copy read to the end counts; otherwise, or without Alfred, it tries again next launch. An
-isolated instance reads no Alfred history unless `MACHUD_ALFRED_DB` names a database. Apps and
-loadouts are listed at once, snippets as Stash answers and files as Spotlight does; until then
+isolated instance reads no Alfred history unless `MACHUD_ALFRED_DB` names a database. Apps,
+commands and loadouts are listed at once, app results as each app answers and files as Spotlight does; until then
 the previous ones that still match stay. The top row is selected unless you moved the
 selection. While an input method is composing text, Return, Esc and the arrows are the field's.
 
 | Key | Does |
 | --- | --- |
 | ↑ ↓ | move the selection |
-| Return | app: open it (a running app comes forward); file: open it; loadout: apply; snippet: hide the bar, then ask Stash to paste it into the app you were in (`snippets insert id=`, which waits for the keyboard to reach that app; when Stash cannot paste, a toast gives its hint) |
+| Return | app: open it (a running app comes forward); command: run it (or enter inline argument input / inline confirmation); appResult: open it via `HUDSearchResult.request()`; file: open it; loadout: apply |
 | ⌘Return | app or file: reveal in Finder |
 | ⌥Return | loadout: preview |
 | ⇧Return | loadout: clear this screen and apply |
 | ⌘1 to ⌘9 | run that row as Return would |
-| Esc | close |
+| Esc | back out of inline input/confirm, or close the bar |
 
 Loadouts apply and preview as from the wheel and the menu (multi-desktop ones only while
 [Multi-desktop loadouts](#multi-desktop-loadouts-experimental) is on).
+
+## Shortcuts
+
+MacHUD owns a unified shortcut registry covering its own hotkeys (`machud/loadoutMenu`,
+`machud/dock`, `machud/search`, `machud/widgets`, `machud/menuBar`, `machud/loadout:<name>`) and
+every usable command declared in every discovered sibling app's manifest (`<app id>/<command id>`).
+Per-command overrides live in `layouts.json` under `"shortcuts": {"<app id>/<command id>": {"key", "modifiers"}}`;
+`{"key": ""}` disables a shortcut.
+
+| Command | Args | Effect |
+| --- | --- | --- |
+| `shortcuts` / `shortcuts list` | | returns `hosting` (bool), `hostFile`, and `shortcuts[] {id, owner, appID, appName, commandID, title, help?, trigger, confirm, hasInput, palette, default?, override?, effective?, display, disabled, overridden, status, clash?}`. `status` is `registered`, `preRegistered`, `awaitingAck`, `appManaged`, `clash`, `failed`, `unassigned`, or `hostingOff` |
+| `shortcuts set` | `id=<shortcut id>`, plus `hotkey=<chord>` (e.g. `control+option+s`, or empty/`none` to disable), or `key=<key>` + optional `modifiers=<comma-separated>`, or `disable=1` | validates the chord, refuses clashes against any family shortcut or known enabled macOS symbolic hotkey (such as enabled Spotlight ⌘Space), persists the override to `layouts.json`, reconciles registrations, and returns `shortcut`. Carbon succeeds even when an outside app holds a chord, so outside-app clashes are not detected |
+| `shortcuts clear` (or `reset`) | `id=<shortcut id>` | removes the override so the manifest or built-in default applies again; returns `shortcut` |
+
+Shortcut handoff (HUDKit contract 0.6):
+
+- MacHUD writes `host.json` (`MACHUD_HOST_FILE` when set) with `"hostsHotkeys": true` before
+  registering any app shortcut, and releases active holds, unregisters app shortcuts, and clears
+  `hostsHotkeys` before quitting.
+- Non-running apps (checked via `NSRunningApplication`) have their shortcuts pre-registered at
+  once. Running apps are subscribed with `events=state,widget,hotkeys` before reading `state`
+  and `hello`, and their shortcuts are registered only after `hotkeys.hasReleased` is true. If a
+  pre-registered app starts and reports no `hotkeys`, MacHUD immediately unregisters its chords
+  and lists them as `appManaged`.
+- Pressing a shortcut yields activation (`NSApp.yieldActivation(to:)`) right before writing the
+  request (after launch if the app was not running).
+- Hold commands (`trigger: "hold"`) are delivered only to already-running apps: key down sends
+  `phase=press`, key up sends `phase=release` once the press replies or 1 s passes (whichever is
+  first), and stopping hosting releases any active hold. If the app is not running at key down,
+  MacHUD launches it and sends neither phase.
+- A user-bound shortcut on a `confirm` or `input` command opens the search bar directly at that
+  command instead of running it silently.
 
 ## Menu bar
 
@@ -433,16 +475,15 @@ dropped), Hide/Park/Reveal, "<App> Settings…", and "Quit <App>" or "Launch <Ap
 one of the app's items sends `menu-invoke id= title=` to it.
 
 How the siblings know: MacHUD writes `~/Library/Application Support/MacHUD/host.json`
-(`{pid, bundleID, hostsMenus, updatedAt}`, HUDKit's `HUDMenuHost`) at launch and every 60 s,
-rewrites it when `menuBar.consumeSiblings` changes (`hostsMenus: false` brings the icons
-back), and removes it on quit. Each sibling's `HUDStatusItemPolicy` watches that file and
+(`{pid, bundleID, hostsMenus, hostsHotkeys, updatedAt}`, HUDKit's `HUDMenuHost`) at launch and every 60 s,
+rewrites it when `menuBar.consumeSiblings` or shortcut hosting changes, and removes it on quit. Each sibling's `HUDStatusItemPolicy` watches that file and
 the pid, so a crashed MacHUD gives the icons back within 5 s. An app can opt out with its
 own `menuBar.consumed` setting (see HUDKit's CONVENTIONS "Menu bar consolidation"); its
 `hello` reports `statusItem {visible, consumed, host}`.
 
 | Command | Args | Effect |
 | --- | --- | --- |
-| `menu-host` | | `consumeSiblings`, `file` (the host.json path), `hostsMenus`, `published` |
+| `menu-host` | | `consumeSiblings`, `file` (the host.json path), `hostsMenus`, `hostsHotkeys`, `published` |
 | `apps menu` | `id=<bundle id or name>` | the app's status menu, fetched now: `items[] {id, title, kind, enabled, state, keyEquivalent?, modifiers?, items?}` |
 | `apps menu-invoke` | `id=`, `item=<menu item id>`, `title=` (optional guard) | performs the item in the app; returns `item`, `title` |
 
@@ -477,7 +518,7 @@ request=1` (or the menu bar's Permissions › Request Missing Permissions…) on
 MacHUD finds MacHUD-aware apps by their `Contents/Resources/machud.json` in
 `/Applications`, `~/Applications` (and one level of subfolders) and
 `apps.searchPaths`, plus every bundle in `apps.known` (announced ones), subscribes to
-each running one's `state` and `widget` events, and registers its hover and windowed panels. Widget
+each running one's `state`, `widget` and `hotkeys` events, and registers its hover and windowed panels. Widget
 panels are widget types (see Desktop widgets), never panels, and a panel `kind` MacHUD does not
 know is skipped (never shown as windowed). An app that serves only widgets is listed, launched,
 quit, relaunched and configured like any other, without a tool dock button. It skips its own
@@ -820,7 +861,7 @@ only that (`"layout": ""`, `"slots": []`):
 
 | Command | Args | Effect |
 | --- | --- | --- |
-| `settings-window` | `show\|hide\|toggle\|state`, `tab=<bundle id, name, loadouts, voice, brain or apps>`, `activate=0` | the shared settings window: a tab for MacHUD and each discovered app, plus Loadouts (the loadouts on offer, each previewed on one screen, or per display and desktop while multi-desktop loadouts are on; `state` reports it as `loadouts {selected, desktop, multiDesktop, heldBack?, loadouts[] {name, summary, startup, active, screens, desktops, regions, ownedLayouts[], problems[]}}`, where `multiDesktop` is the setting and `heldBack` how many loadouts it hides while off), Voice and Brain (see Voice; `state` reports them as `voice {status, settings?}`) and Apps (see App catalog; `state` reports it as `apps {rows[], selected[], selfUpdate?}`), rendering the app's settings schema (`settings schema` over its socket, else the file its manifest names) and reading/writing through `settings get/set` on its socket. Keys without a schema show as text rows. `show` answers once every tab has loaded with `tabs[] {id, title, status, schema, sections[{group?, rows[{key, title, control, value}]}]}`; `activate=0` shows it without taking focus |
+| `settings-window` | `show\|hide\|toggle\|state`, `tab=<bundle id, name, general, shortcuts, search, loadouts, voice, brain or apps>`, `activate=0` | the shared settings window: a sidebar listing **General** (`general` / `machud`), **Shortcuts** (`shortcuts`, live view over `ShortcutRegistry`), **Search** (`search`), **Loadouts** (`loadouts`, the loadouts on offer, each previewed on one screen, or per display and desktop while multi-desktop loadouts are on; `state` reports it as `loadouts {selected, desktop, multiDesktop, heldBack?, loadouts[] {name, summary, startup, active, screens, desktops, regions, ownedLayouts[], problems[]}}`, where `multiDesktop` is the setting and `heldBack` how many loadouts it hides while off), **Voice** and **Brain** (`voice` / `brain`, see Voice; `state` reports them as `voice {status, settings?}`), **Apps** (`apps`, see App catalog; `state` reports it as `apps {rows[], selected[], selfUpdate?}`), and each discovered app, with a cross-app settings search field at the top of the sidebar indexing static manifests and MacHUD settings without launching apps. Each app page shows its manifest `commands` and effective shortcuts above its schema-driven settings (`settings schema` over its socket, else the file its manifest names), reading/writing through `settings get/set` on its socket (keys without a schema show as text rows). `state` also reports `shortcuts` and `search`. `show` answers once every page has loaded with `tabs[] {id, title, status, schema, commands?, sections[{group?, rows[{key, title, control, value}]}]}`; `activate=0` shows it without taking focus |
 
 The status menu's MacHUD section lists the discovered apps (● running, ○ not) with Show/Hide,
 Park/Reveal, Relaunch, Launch/Quit and a Settings… item per app, plus Settings… for the
@@ -917,7 +958,8 @@ see Running several instances).
 | `voice status` | | MacHUD's view of the process: `status` (`running`, `restarting`, `disabled`, `stopped`, `failed`, `notInstalled`), `pid` while running, `socket`, `connected`, `muted` and `lastTakeEnd` (see below) once connected, `error` (why it gave up) when `failed` |
 | `voice action` | `name=` `click`, `ask`, `dictate`, `stop`, `cancel`, `approve`, `deny`, `dismiss`, `mute`, `unmute`, `open-session`, `say`; `id=` for `approve`/`deny`; `text=` for `say` | performs it (`machud voice action mute` works too) |
 | `voice brain status` | | the voice host's `brain status` (below): whether the brain can take a turn, why not, the workspace, the runtime chosen and the one running, the runtimes found and MacHUD's tools |
-| `voice models` | `status` (default) / `download id=kokoro\|parakeet\|hey-jarvis` | the voice host's `models` (below): whether the Parakeet speech model, the Kokoro reply voice and the wake models are installed or downloading, or start a download |
+| `voice models` | `status` (default) / `download id=kokoro\|parakeet\|wake-features\|hey-jarvis` | the voice host's `models` (below): whether the Parakeet speech model, the Kokoro reply voice, the shared wake feature models, and the wake models are installed or downloading, or start a download |
+| `voice wake` | `status` (default), `list`, `advice phrase=<text>`, `train phrase=<text> [id=] [preset=true\|false]`, `cancel`, `add-enrollment phrase=<text> path=<abs .wav> [id=]`, `delete-recordings id=<id>`, `delete id=<id>` | the voice host's `wake` (below): lists preset and custom wake models, assesses a candidate phrase, imports or deletes local enrolment recordings, trains or cancels background on-Mac wake training, and deletes custom wake models |
 | `voice history` | `status` (default) | the voice host's `history status` (below): where finished dictations are kept |
 | `voice settings get` | | `settings`: the voice host's settings object |
 | `voice settings set` | `settings=<JSON object>`, or dotted `key=value` pairs | `settings=` replaces the whole object. `key=value` pairs (`enabled=false`, `voice.speakReplies=true`, `brain.runtime=claude`) are applied to the current settings, each converted to the type already stored, and the whole object is sent back; an unknown key is an error, except a runtime plugin's path override, `brain.plugins.<id>.executablePath=<path>`, which is created the first time it is set. A `history.` key while no `history` is saved starts from what `history status` resolves to. Turning `enabled` off stops the voice host; on starts it |
@@ -957,17 +999,25 @@ HUDKit's JSON-lines socket, one request per connection, served by `MacHUDVoice` 
 | `hello` | | `name`, `version` (the enclosing MacHUD's), `pid` |
 | `orbLayout` | `insideNotch=true\|false` | Updates the running presenter. MacHUD sends its saved Layout preference when it changes and when the host connects. |
 | `state` | | `state`: the host's state, and `orb`: what the host intends for the orb, the window that hid it and the orb's window (both below) |
-| `subscribe` | `events=state,models` (optional) | keeps the connection open and pushes `{"event": "state", "state": {…}}` on every change (many times a second while listening) and `{"event": "models", "kokoro": {…}, "parakeet": {…}, "wake": […]}` as a model's status changes (its download progress) |
+| `subscribe` | `events=state,models` (optional) | keeps the connection open and pushes `{"event": "state", "state": {…}}` on every change (many times a second while listening) and `{"event": "models", "kokoro": {…}, "parakeet": {…}, "wake-features": {…}, "wake": […], "wakeTraining": {…}}` as a model's download or custom wake training status changes |
 | `settings` | `action=get` | `settings`: the whole settings object |
-| `settings` | `action=set settings=<JSON object>` | replaces the whole object (decoded leniently: missing or invalid keys take their defaults, except that a choice setting (`keyMode`, `handsFree.endOfTurn`, `handsFree.sensitivity`, `history.mode`, `voice.replyVoice`) with a value not among its choices, or a `brain.runtime` that is not a runtime id (a lowercase letter, then up to 31 lowercase letters, digits or `-`), is refused with `{ok: false, error}` and nothing is saved; any runtime id is kept, so a runtime plugin that is not installed stays chosen and `brain status` says why it cannot run), saves `voice.json`, applies it and returns the stored `settings`. With `voice.wakeWordEnabled` true, a `voice.wakePhrase` no model detects (the default "Hey Computer") is saved as the first phrase there is a model for; while the wake word is off the phrase is kept as given |
+| `settings` | `action=set settings=<JSON object>` | replaces the whole object (decoded leniently: missing or invalid keys take their defaults, except that a choice setting (`keyMode`, `handsFree.endOfTurn`, `handsFree.sensitivity`, `history.mode`, `voice.replyVoice`) with a value not among its choices, or a `brain.runtime` that is not a runtime id (a lowercase letter, then up to 31 lowercase letters, digits or `-`), is refused with `{ok: false, error}` and nothing is saved; any runtime id is kept, so a runtime plugin that is not installed stays chosen and `brain status` says why it cannot run), saves `voice.json`, applies it and returns the stored `settings`. With `voice.wakeWordEnabled` true, a `voice.wakePhrase` no model detects (such as an unrecognised custom phrase) is saved as the first phrase there is a model for; while the wake word is off the phrase is kept as given |
 | `action` | `name=<click\|ask\|dictate\|stop\|cancel\|approve\|deny\|dismiss\|mute\|unmute>`, `id=` for `approve`/`deny` | performs it; returns `state` |
 | `action` | `name=say text=<text>` | speaks `text` with the configured reply voice, whether or not `voice.speakReplies` is on (previews in settings and onboarding), replacing anything being said; `{ok, state}`, or `{ok: false, error}` without `text`, while a take is recording, or without a voice. Silent under `MACHUD_VOICE_NO_SPEECH=1` |
 | `action` | `name=open-session` | asks MacHUD to show the brain's current session (`sessions open id=<sessionKey>` on MacHUD's control socket, `$MACHUD_SOCKET` else `/tmp/machud-<uid>.sock`); replies once MacHUD has, `{ok, app, state}`, or `{ok: false, error}` (also shown briefly under the orb) |
 | `brain` | `action=status` (or `brain status`) | `{ok, available, problem?, workspace, workspaceDefault, runtime, activeRuntime?, runtimes[], machudTools}`: `workspace` is the folder the agent works in, the home folder while `brain.workspacePath` is empty (`workspaceDefault` true; the setting itself stays empty until the user chooses one); `runtime` is the one chosen and `activeRuntime` the one the connected companion reports running (absent while none is connected; it differs from `runtime` until a switch lands, see Brain below); `machudTools` is `{enabled, requireApproval, available, path?, active?, note?}`: the two settings, whether `machud-mcp` was found beside the voice host (and its path), and, once the companion reports it, whether its runtime gives the agent MacHUD's tools and why not (Hermes cannot); `runtimes` lists what BrainKit finds, in its order: the built-ins `codex`, `hermes`, `claude`, then each runtime plugin installed (`~/Library/Application Support/BrainKit/Runtimes`, or `BRAINKIT_RUNTIMES_DIR`), then the chosen runtime if it is none of those (a plugin that is not installed, listed so it shows as unavailable); each is `{id, name, installed, plugin, refused, available, reason?, path?, apiServer?, installCommand?, loginCommand?, loginTitle?, note?, summary?, docsURL?}`: `name` is the built-in's name or the plugin's title, `installed` whether its executable was found, `refused` whether it is a plugin whose folder is there but that BrainKit will not use (its trust rule, an invalid `runtime.json`; such a plugin is unavailable, not missing), `available` whether it can take a turn with the current settings and `reason` BrainKit's sentence why not (not installed, a tool it requires is missing, a plugin refused or not found; for hermes, its API server off in `~/.hermes/.env` unless `brain.hermes.url` is set), `path` the executable found, `apiServer` (hermes only) whether `~/.hermes/.env` turns Hermes' API server on, and the rest what the runtime says about itself (a plugin's `note` is one line to show beside it). Tools are looked up again on each call |
-| `models` | `action=status` (or `models status`) | `{ok, kokoro: {…}, parakeet: {…}}`, each `{installed, downloading, progress, bytes, id?, error?}`: `progress` is 0…1 (1 once installed), `bytes` the whole download's size (Parakeet's is an estimate until its download reports the real size), `error` why the last download failed. `parakeet.id` is the speech model dictation uses (`parakeet-tdt-0.6b-v2`, English, or `-v3`, multilingual), else the one a download fetches. Parakeet is installed when either model is complete in FluidAudio's cache (`~/Library/Application Support/FluidAudio/Models`), the folder SpeakFree uses, so either app's download serves both; it is read from disk on each call. `wake` lists the wake phrases there is a model for (today "Hey Jarvis"), each `{id, phrase, manifestId, licence, note, redistributable, installed, downloading, progress, bytes, error?}`: `id` is what `download` takes (`hey-jarvis`), `licence` the model's licence (Hey Jarvis: openWakeWord's CC BY-NC-SA 4.0, personal non-commercial use), `note` those terms in a few words, `redistributable` false for a model that is downloaded on request and never bundled |
+| `models` | `action=status` (or `models status`) | `{ok, kokoro: {…}, parakeet: {…}, wake-features: {…}, wake: […], wakeTraining?: {…}}`, each model `{installed, downloading, progress, bytes, id?, error?}`: `progress` is 0…1 (1 once installed), `bytes` the whole download's size, `error` why the last download failed. `parakeet.id` is the speech model dictation uses (`parakeet-tdt-0.6b-v2`, English, or `-v3`, multilingual), else the one a download fetches. Parakeet is installed when either model is complete in FluidAudio's cache (`~/Library/Application Support/FluidAudio/Models`), the folder SpeakFree uses, so either app's download serves both; it is read from disk on each call. `wake-features` tracks the shared openWakeWord feature-extraction ONNX files (`melspectrogram.onnx`, `embedding_model.onnx`, reused automatically if `hey-jarvis` is already installed). `wake` lists every available wake phrase (`"Hey Computer"` local trainable preset, user-trained custom phrases, and `"Hey Jarvis"` optional download), each `{id, phrase, manifestId, licence, note, redistributable, installed, downloading, progress, bytes, kind, canTrain, canDelete, enrollmentCount, recommendedThreshold?, error?}` |
 | `models` | `action=download id=kokoro` | starts downloading the Kokoro reply voice into `~/Library/Application Support/MacHUD/Voice/Models` (unless it is installed or already downloading) and returns the status; each file is checked against its pinned size and SHA-256 before it is installed. Progress arrives through `models status` and `models` events; the next reply uses Kokoro once it is installed |
 | `models` | `action=download id=parakeet` | downloads SpeakFree's default Parakeet model (English) through SpeakFreeLib's `ParakeetModelManager`, as SpeakFree does: the large files with byte progress, then FluidAudio fetches the rest and compiles it for this Mac. Returns the status; progress as above. Dictation uses it from the next take, without a restart. Without a speech model a dictation fails with "Speech model not installed" |
-| `models` | `action=download id=hey-jarvis` (or its `manifestId`) | downloads that wake phrase's model through VoiceKit's `ModelStore` into the models folder (`MACHUD_VOICE_MODELS_DIR`, else `~/Library/Application Support/MacHUD/Voice/Models`), each file checked against its pinned size and SHA-256. Returns the status; progress as above. Once it is installed the wake word listens, without a restart, if it is on and that is its phrase |
+| `models` | `action=download id=wake-features` | downloads only the shared openWakeWord feature-extraction files (`melspectrogram.onnx`, `embedding_model.onnx`) into `openwakeword-features-v0.5.1` for local custom wake training (no-op if already satisfied by `hey-jarvis`) |
+| `models` | `action=download id=hey-jarvis` (or its `manifestId`) | downloads that built-in wake phrase's model through VoiceKit's `ModelStore` into the models folder (`MACHUD_VOICE_MODELS_DIR`, else `~/Library/Application Support/MacHUD/Voice/Models`), each file checked against its pinned size and SHA-256. Returns the status; progress as above. Once it is installed the wake word listens, without a restart, if it is on and that is its phrase. Trainable phrases (`hey-computer` and custom phrases) refuse `download` and direct callers to `wake train` |
+| `wake` | `action=status\|list` | `{ok, models[], training: {state, id?, phrase?, phase?, progress, message?, error?}, prerequisites: {kokoroInstalled, featuresInstalled}}`: lists all wake phrases (presets and custom models), background training status, and whether Kokoro and `wake-features` are installed |
+| `wake` | `action=advice phrase=<text>` | `{ok, phrase, normalized, id, wordCount, estimatedSyllables, severity, isValid, warnings[], enrollmentCount, enrollments[]}`: validates a candidate wake phrase and warns on short (<3 syllables), single-word, or common everyday phrases |
+| `wake` | `action=train phrase=<text> [id=] [preset=true\|false]` | spawns a separate low-priority `MacHUDVoice --train-wake` worker process (`.utility` QoS + `nice`) to synthesize Kokoro positives/negatives and train a compact native Accelerate MLP head on MLX without downloading external feature banks. Progress arrives on `models` events (`wakeTraining`) and `wake status`. Refused if Kokoro or `wake-features` is missing, the phrase is invalid, or training is already running |
+| `wake` | `action=cancel` | sends `SIGTERM` to the active `MacHUDVoice --train-wake` worker and returns the cancelled `training` status without disturbing live dictation or the orb |
+| `wake` | `action=add-enrollment phrase=<text> path=<abs .wav> [id=]` | copies an optional voice sample into `<modelsRoot>/custom-wake/<id>/enrollments/` (`0600` permissions) for training/retraining that phrase only; refuses private dictation recording directories |
+| `wake` | `action=delete-recordings id=<id>` | deletes all local enrolment WAV recordings for `id` while preserving trained model weights |
+| `wake` | `action=delete id=<id>` | deletes a custom wake model (or resets a trained preset's local weights and recordings); built-in downloadable models (`hey-jarvis`) cannot be deleted |
 | `history` | `action=status` (or `history status`) | `{ok, mode, shareWithSpeakFree, speakFreeInstalled, folder, default}`: the `history` setting as it resolves on this Mac now. `mode` is `off`, `text` or `textAndAudio`; `shareWithSpeakFree` is true only while SpeakFree is installed; `folder` is where takes are kept (or would be); `default` is true while no setting is saved |
 | `transcribe` | `path=/absolute/path/to/audio.m4a` | transcribes one local audio file with the installed speech model and copies the text to the clipboard, as dropping it onto the orb does. Returns `{ok, state}` when started; completion or failure arrives in `state` events and under the orb. Works while muted or with the brain off. Refused while recording, another transcription or wake confirmation is running, or the agent is working. `action name=cancel` cancels delivery; the model stays reserved until inference returns. Empty or failed transcriptions leave the clipboard alone. Long files use SpeakFree's chunked file transcription; the source file is left in place and no history copy is made |
 | `conversation` | | `{ok, threadId, rows[]}`: the conversation with the agent (below), oldest first; `threadId` is the brain's conversation it belongs to, null until the brain has named one |

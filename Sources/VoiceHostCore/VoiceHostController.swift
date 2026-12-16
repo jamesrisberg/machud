@@ -126,7 +126,9 @@ public final class VoiceHostController: VoiceHostActing {
     private let speaker: ReplySpeaking?
     private let wake: WakeDriving?
     /// The wake phrases there are models for, in the order they are offered.
-    let wakeModels: [WakePhraseModel]
+    private(set) var wakeModels: [WakePhraseModel]
+    /// Active on-Mac training status, when custom wake training is running.
+    private var wakeTraining: WakeTrainingStatus = WakeTrainingStatus()
     /// Transcribes what woke the listener, to confirm the phrase; nil confirms none.
     private let wakeConfirmer: WakeConfirming?
     private let audioFiles: AudioFileTranscribing?
@@ -407,6 +409,47 @@ public final class VoiceHostController: VoiceHostActing {
     /// `settings` with a wake phrase there is a model for, while the wake word is on.
     func resolvingWakePhrase(_ settings: VoiceHostSettings) -> VoiceHostSettings {
         settings.resolvingWakePhrase(available: wakeModels.map(\.phrase))
+    }
+
+    /// Recommended detection threshold for a wake word id or phrase (`0.53` for built-in models
+    /// such as Hey Jarvis; `metadata.recommendedThreshold` / `0.70` for Hey Computer and custom
+    /// MLX models).
+    func recommendedThreshold(forWakeWordID idOrPhrase: String) -> Double? {
+        let key = TriggerPhrase.normalize(idOrPhrase)
+        return wakeModels.first {
+            $0.id == idOrPhrase || $0.matches(phrase: idOrPhrase) || TriggerPhrase.normalize($0.id) == key
+        }?.recommendedThreshold
+    }
+
+    /// Auto-applies the newly selected wake phrase's recommended threshold when the phrase changed
+    /// and the caller did not explicitly override `voice.wakeThreshold` in the same update.
+    func applyingRecommendedThreshold(to next: VoiceHostSettings, from previous: VoiceHostSettings) -> VoiceHostSettings {
+        let previousKey = TriggerPhrase.normalize(previous.voice.wakePhrase)
+        let nextKey = TriggerPhrase.normalize(next.voice.wakePhrase)
+        guard nextKey != previousKey else { return next }
+        guard abs(next.voice.wakeThreshold - previous.voice.wakeThreshold) < 1e-9 else { return next }
+        guard let recommended = recommendedThreshold(forWakeWordID: next.voice.wakePhrase) else { return next }
+        var adjusted = next
+        adjusted.voice.wakeThreshold = recommended
+        return adjusted
+    }
+
+    /// Replaces the wake phrase catalog (after custom training, enrolment changes, or deletion).
+    /// When `reloadActive` is true, restarts an active listener so retrained weights load at once.
+    func updateWakeModels(_ models: [WakePhraseModel], reloadActive: Bool = false) {
+        wakeModels = models
+        if reloadActive, let wake, let settings = runningWake, take == nil, !fileTranscribing,
+           wakeModel?.store.status.installed == true {
+            log("wake listener reloading: retrained model ready")
+            startWake(wake, settings)
+        }
+        wakeModelsChanged()
+    }
+
+    /// Keeps `wakeProblem` current while a custom wake model is training.
+    func wakeTrainingChanged(_ status: WakeTrainingStatus) {
+        wakeTraining = status
+        refreshWakeProblem()
     }
 
     /// A wake model was installed, removed or changed its download: listen as soon as the
@@ -1583,6 +1626,12 @@ public final class VoiceHostController: VoiceHostActing {
             let status = model.store.status
             if status.installed {
                 problem = wakeListenerProblem ?? (settings.wakeConfirm ? wakeConfirmProblem : nil)
+            } else if model.canTrain {
+                if wakeTraining.isRunning && wakeTraining.id == model.id {
+                    problem = "The \(model.phrase) model is training."
+                } else {
+                    problem = "Train the \(model.phrase) model to use the wake word."
+                }
             } else if status.downloading {
                 problem = "The \(model.phrase) model is downloading."
             } else if let error = status.error {

@@ -2,10 +2,10 @@ import AppKit
 import HUDKit
 
 /// MacHUD's search bar: a keyable glass panel centred on the screen with the pointer, its text
-/// field focused at once, that launches apps, opens files, applies loadouts and inserts Stash's
-/// snippets. It never activates MacHUD (a non-activating panel takes the keyboard without
-/// that), so the app you were in stays frontmost. Closes on Esc, when it loses the keyboard,
-/// and before a row runs.
+/// field focused at once, that launches apps, runs app commands (with inline input and confirm),
+/// opens files, applies loadouts, and opens app-provided search results. It never activates
+/// MacHUD (a non-activating panel takes the keyboard without that), so the app you were in stays
+/// frontmost. Closes on Esc, when it loses the keyboard, and before a row runs.
 @MainActor
 final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFieldDelegate {
     let model: SearchModel
@@ -19,6 +19,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         super.init()
         model.onHide = { [weak self] in self?.hide() }
         model.onResultsChange = { [weak self] in self?.fitHeight() }
+        model.onModeChange = { [weak self] in self?.syncFieldForMode() }
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -30,8 +31,8 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         model.engine.apps.refreshIfStale()
         let window = window ?? makeWindow()
         let text = query ?? ""
-        content?.field.stringValue = text
         model.setQuery(text)
+        syncFieldForMode()
         if !window.isVisible { place(window) }
         fitHeight()
         window.alphaValue = 1
@@ -40,10 +41,47 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         content?.field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
     }
 
+    /// Opens the bar directly at a `confirm` or `input` command (called when a user-bound
+    /// shortcut fires for one).
+    func show(command target: CommandTarget) {
+        let window = window ?? makeWindow()
+        model.openCommand(target)
+        syncFieldForMode()
+        if !window.isVisible { place(window) }
+        fitHeight()
+        window.alphaValue = 1
+        window.makeKeyAndOrderFront(nil)
+        if case .input = model.mode {
+            window.makeFirstResponder(content?.field)
+            content?.field.currentEditor()?.selectedRange = NSRange(location: 0, length: 0)
+        } else {
+            window.makeFirstResponder(window)
+        }
+    }
+
     func hide() {
         guard let window, window.isVisible else { return }
         window.orderOut(nil)
         model.stop()
+    }
+
+    private func syncFieldForMode() {
+        guard let content else { return }
+        content.applyMode(model.mode, query: model.query, inputText: model.inputText)
+        if let window, window.isVisible {
+            switch model.mode {
+            case .search:
+                window.makeFirstResponder(content.field)
+                let len = (model.query as NSString).length
+                content.field.currentEditor()?.selectedRange = NSRange(location: len, length: 0)
+            case .input:
+                window.makeFirstResponder(content.field)
+                let len = (model.inputText as NSString).length
+                content.field.currentEditor()?.selectedRange = NSRange(location: len, length: 0)
+            case .confirm:
+                window.makeFirstResponder(window)
+            }
+        }
     }
 
     // MARK: Window
@@ -75,7 +113,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         top = visible.midY + SearchBarMetrics.maxHeight / 2
-        window.setFrame(frame(rows: model.results.count, centredIn: visible), display: false)
+        window.setFrame(frame(rows: model.displayRowCount, centredIn: visible), display: false)
     }
 
     private func frame(rows: Int, centredIn visible: CGRect? = nil) -> CGRect {
@@ -87,7 +125,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
 
     private func fitHeight() {
         guard let window else { return }
-        let target = frame(rows: model.results.count)
+        let target = frame(rows: model.displayRowCount)
         if target != window.frame { window.setFrame(target, display: window.isVisible) }
     }
 
@@ -97,7 +135,14 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
 
     func controlTextDidChange(_ note: Notification) {
         guard let field = content?.field else { return }
-        model.setQuery(field.stringValue)
+        switch model.mode {
+        case .search:
+            model.setQuery(field.stringValue)
+        case .input:
+            model.setInputText(field.stringValue)
+        case .confirm:
+            break
+        }
     }
 
     // MARK: Snapshot
@@ -130,7 +175,9 @@ final class SearchPanelWindow: HUDPanelWindow {
 final class SearchPerformer {
     /// Applies, previews or clears and applies a loadout by name (the loadout menu's own paths).
     var loadout: (String, SearchAction.LoadoutRun) -> Void = { _, _ in }
-    var snippets: SnippetSource?
+    /// Sends a `HUDCommand.Request` (from a command or app search result) to an app with
+    /// `yieldActivation`; calls `done` with the app's reply.
+    var sendAppRequest: ((String, HUDCommand.Request, @escaping ([String: Any]) -> Void) -> Void)?
 
     func perform(_ action: SearchAction) {
         switch action {
@@ -154,11 +201,25 @@ final class SearchPerformer {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         case .loadout(let name, let run):
             loadout(name, run)
-        case .insertSnippet(let id):
-            guard let snippets else { return }
-            snippets.insert(id: id) { reply in
-                guard let problem = StashSnippets.problem(in: reply) else { return }
-                Toast.show("Snippet not inserted", detail: problem, seconds: 4)
+        case .runCommand(let appID, let command, let input):
+            do {
+                let request = try command.request(origin: .palette, input: input)
+                sendAppRequest?(appID, request) { reply in
+                    guard let problem = AppSearchClient.problem(in: reply) else { return }
+                    Toast.show("\(command.title) failed", detail: problem, seconds: 4)
+                }
+            } catch {
+                Toast.show("\(command.title) failed", detail: "\(error)", seconds: 4)
+            }
+        case .runAppResult(let appID, let result):
+            do {
+                let request = try result.request()
+                sendAppRequest?(appID, request) { reply in
+                    guard let problem = AppSearchClient.problem(in: reply) else { return }
+                    Toast.show("Could not open \(result.title)", detail: problem, seconds: 4)
+                }
+            } catch {
+                Toast.show("Could not open \(result.title)", detail: "\(error)", seconds: 4)
             }
         }
     }
@@ -168,10 +229,12 @@ final class SearchPerformer {
 /// stand-in for the glass (the live blur cannot render offscreen).
 @MainActor
 enum SearchBarSnapshot {
-    static func render(query: String, results: [SearchResult], selection: Int = 0) -> NSBitmapImageRep? {
-        let size = CGSize(width: SearchBarMetrics.width, height: SearchBarMetrics.height(rows: results.count))
-        let model = SearchModel(engine: SearchEngine(apps: NoApps(), counts: { [:] }, loadouts: { [] }, snippets: nil, files: nil))
-        model.present(query: query, results: results, selection: selection)
+    static func render(query: String, results: [SearchResult], selection: Int = 0,
+                       mode: SearchModel.Mode = .search, inputText: String = "") -> NSBitmapImageRep? {
+        let model = SearchModel(engine: SearchEngine(apps: NoApps(), counts: { [:] }, loadouts: { [] },
+                                                     commands: { [] }, appSearch: nil, files: nil))
+        model.present(query: query, results: results, selection: selection, mode: mode, inputText: inputText)
+        let size = CGSize(width: SearchBarMetrics.width, height: SearchBarMetrics.height(rows: model.displayRowCount))
         let host = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20000, y: -20000), size: size),
                             styleMask: [.borderless], backing: .buffered, defer: false)
         host.isReleasedWhenClosed = false
@@ -182,7 +245,7 @@ enum SearchBarSnapshot {
         root.layer?.cornerRadius = SearchBarMetrics.cornerRadius
         root.appearance = NSAppearance(named: .darkAqua)
         let content = SearchBarContentView(model: model, frame: root.bounds)
-        content.field.stringValue = query
+        content.applyMode(mode, query: query, inputText: inputText)
         root.addSubview(content)
         host.contentView = root
         for _ in 0..<4 {
@@ -197,8 +260,9 @@ enum SearchBarSnapshot {
     }
 
     @discardableResult
-    static func write(query: String, results: [SearchResult], selection: Int = 0, to url: URL) throws -> URL {
-        guard let rep = render(query: query, results: results, selection: selection),
+    static func write(query: String, results: [SearchResult], selection: Int = 0,
+                      mode: SearchModel.Mode = .search, inputText: String = "", to url: URL) throws -> URL {
+        guard let rep = render(query: query, results: results, selection: selection, mode: mode, inputText: inputText),
               let data = rep.representation(using: .png, properties: [:]) else {
             throw CocoaError(.fileWriteUnknown)
         }
