@@ -41,7 +41,8 @@ final class VoiceHost {
     private let brain: BrainConnection?
     private let dictation: DictationDriving
     private let models: [String: VoiceModelProviding]
-    private let wakeModels: [WakePhraseModel]
+    private let builtInWakeModels: [WakePhraseModel]
+    private let customWake: CustomWakeCoordinator
     private let fullscreen = HUDFullscreenObserver()
     private var terminationSource: DispatchSourceSignal?
 
@@ -62,14 +63,33 @@ final class VoiceHost {
         dictation = speakFree ?? SimulatedDictation()
         brain = environment.noBrain ? nil : BrainConnection()
         let kokoroDirectory = KokoroModels.directory(in: modelsRoot)
-        models = ["kokoro": ManifestModelStore(manifest: KokoroModels.manifest, directory: kokoroDirectory),
-                  "parakeet": ParakeetModelStore()]
-        // Wake models download into the same models folder the listener reads.
-        let wakeModels = WakeModels.all.map { model in
+        let kokoroStore = ManifestModelStore(manifest: KokoroModels.manifest, directory: kokoroDirectory)
+        let featuresStore = WakeFeaturesModelStore(modelsRoot: modelsRoot)
+        models = ["kokoro": kokoroStore,
+                  "parakeet": ParakeetModelStore(),
+                  "wake-features": featuresStore]
+        // Built-in wake models download into the same models folder the listener reads.
+        let builtInWake = WakeModels.all.map { model in
             WakePhraseModel(model: model, store: ManifestModelStore(manifest: model.manifest,
                                                                     directory: model.directory(in: modelsRoot)))
         }
-        self.wakeModels = wakeModels
+        self.builtInWakeModels = builtInWake
+        var extraBlockedDirs: [URL] = [
+            environment.speakFreeConfigDirectory.appendingPathComponent("recordings", isDirectory: true),
+        ]
+        if let historyDir = environment.historyDirectory {
+            extraBlockedDirs.append(historyDir)
+        }
+        let customWake = CustomWakeCoordinator(
+            modelsRoot: modelsRoot,
+            builtInModels: builtInWake,
+            trainer: SubprocessWakeTrainingRunner(),
+            isKokoroInstalled: { kokoroStore.status.installed },
+            isFeaturesInstalled: { featuresStore.status.installed },
+            extraBlockedAudioDirectories: extraBlockedDirs
+        )
+        self.customWake = customWake
+        let wakeModels = customWake.allWakeModels()
         // A wake word already on with a phrase no model detects moves to one that has a model.
         let loaded = store.load()
         let settings = loaded.resolvingWakePhrase(available: wakeModels.map(\.phrase))
@@ -108,7 +128,8 @@ final class VoiceHost {
             takeJournal: TakeJournalFile(url: TakeJournalFile.url(besideConversation: conversationFile)))
         server = HUDSocketServer(path: environment.socketPath, label: "machud-voice")
         commands = VoiceHostCommands(controller: controller, store: store, secrets: secrets,
-                                     version: Self.version(), models: models, history: history)
+                                     version: Self.version(), models: models, history: history,
+                                     customWake: customWake)
     }
 
     func start(presenter: VoiceHostPresenting) {
@@ -117,18 +138,33 @@ final class VoiceHost {
         for (id, model) in models {
             model.onChange = { [weak self] in
                 guard let self else { return }
-                VoiceHostCommands.publishModels(models, wake: wakeModels, on: server)
+                VoiceHostCommands.publishModels(models, wake: controller.wakeModels,
+                                                wakeTraining: customWake.trainingStatus, on: server)
                 // Dictation uses a newly installed speech model from the next take.
                 if id == "parakeet", model.status.installed { dictation.prepareEngine() }
+                if id == "wake-features", model.status.installed { controller.wakeModelsChanged() }
             }
         }
-        for wake in wakeModels {
+        for wake in builtInWakeModels {
             wake.store.onChange = { [weak self] in
                 guard let self else { return }
-                VoiceHostCommands.publishModels(models, wake: wakeModels, on: server)
+                VoiceHostCommands.publishModels(models, wake: controller.wakeModels,
+                                                wakeTraining: customWake.trainingStatus, on: server)
                 // The wake word listens as soon as its model is installed.
                 controller.wakeModelsChanged()
             }
+        }
+        customWake.onModelsChanged = { [weak self] updated, reloadActive in
+            guard let self else { return }
+            controller.updateWakeModels(updated, reloadActive: reloadActive)
+            VoiceHostCommands.publishModels(models, wake: updated,
+                                            wakeTraining: customWake.trainingStatus, on: server)
+        }
+        customWake.onTrainingChanged = { [weak self] status in
+            guard let self else { return }
+            controller.wakeTrainingChanged(status)
+            VoiceHostCommands.publishModels(models, wake: controller.wakeModels,
+                                            wakeTraining: status, on: server)
         }
         controller.presenter = presenter
         commands.onQuit = { [weak self] in self?.shutDown() }
@@ -148,6 +184,7 @@ final class VoiceHost {
     /// Journals the takes still in flight as cancelled, throws away a take being recorded, saves
     /// the conversation, stops the socket and the brain, then exits.
     func shutDown() -> Never {
+        customWake.shutDown(timeout: 0.5)
         controller.prepareToQuit()
         dictation.cancel()
         controller.flushConversation()
