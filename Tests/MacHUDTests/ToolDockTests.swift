@@ -574,6 +574,24 @@ final class ToolDockControllerTests: XCTestCase {
         XCTAssertTrue(panelRequests(siftSock).isEmpty)
     }
 
+    func testHandleSummonForwardsReasonAndDefaultsToSummon() {
+        var reply = dock.handleSummon(["id": "Sift", "reason": "hover"], summon: true)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        XCTAssertEqual(panelRequests(siftSock).last?["action"], "show")
+        XCTAssertEqual(panelRequests(siftSock).last?["reason"], "hover")
+
+        connector.requests = []
+        reply = dock.handleSummon(["id": "Sift", "reason": "hover"], summon: false)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        XCTAssertEqual(panelRequests(siftSock).last?["action"], "hide")
+        XCTAssertEqual(panelRequests(siftSock).last?["reason"], "hover")
+
+        connector.requests = []
+        reply = dock.handleSummon(["id": "Sift", "reason": "bogus"], summon: true)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        XCTAssertEqual(panelRequests(siftSock).last?["reason"], "summon")
+    }
+
     func testDropsGoToAcceptingButtonsOnlyAndSpringLoadOpens() throws {
         let files = [URL(fileURLWithPath: "/tmp/a b.png"), URL(fileURLWithPath: "/tmp/x|y.mov")]
         XCTAssertFalse(dock.drop(files, on: siftID), "Sift does not take files")
