@@ -270,4 +270,62 @@ final class AppSearchTests: XCTestCase {
         XCTAssertFalse(resolved.isTemplate)
         XCTAssertEqual(resolved.image.size.width, 16)
     }
+
+    func testStaleAppResultsClearedOnStopAndWhenProviderQuits() {
+        @MainActor
+        final class ControlledConnector: SocketConnector {
+            var pending: [String: (Result<[String: Any], Error>) -> Void] = [:]
+            func subscribe(path: String, onEvent: @escaping ([String: Any]) -> Void, onClose: @escaping () -> Void,
+                           completion: @escaping (Result<SocketSubscription, Error>) -> Void) {}
+            func request(path: String, command: String, args: [String: String],
+                         completion: @escaping (Result<[String: Any], Error>) -> Void) {
+                pending[path] = completion
+            }
+        }
+
+        let connector = ControlledConnector()
+        let appA = makeProvider(id: "xyz.machud.a", name: "AppA", socketPath: "/tmp/a.sock")
+        let appB = makeProvider(id: "xyz.machud.b", name: "AppB", socketPath: "/tmp/b.sock")
+        var currentProviders = [appA, appB]
+        let client = AppSearchClient(providers: { currentProviders }, connector: connector)
+        let engine = SearchEngine(apps: FakeAppSource([]), counts: { [:] }, loadouts: { [] },
+                                  commands: { [] }, appSearch: client, files: nil)
+        let model = SearchModel(engine: engine)
+        model.schedule = { _, _ in }
+
+        model.setQuery("gro")
+        connector.pending["/tmp/a.sock"]?(.success([
+            "ok": true, "results": [["id": "a1", "title": "Groceries", "action": "open", "score": 0.9]]
+        ]))
+        connector.pending["/tmp/b.sock"]?(.success([
+            "ok": true, "results": [["id": "b1", "title": "Groove", "action": "open", "score": 0.8]]
+        ]))
+        XCTAssertEqual(model.results.map(\.title), ["Groceries", "Groove"])
+
+        // App B quits -> next keystroke prunes App B's cached results immediately.
+        currentProviders = [appA]
+        connector.pending.removeAll()
+        model.setQuery("gro")
+        XCTAssertEqual(model.results.map(\.title), ["Groceries"],
+                       "quit provider's stale rows must be pruned immediately")
+
+        // Bar closes (`stop()`) and reopens (`setQuery`) -> cached results from previous session are cleared.
+        model.stop()
+        model.setQuery("gro")
+        XCTAssertEqual(model.results, [], "stop() must clear cached app results before the next session")
+    }
+
+    func testMergeTieOrderingPreservesInputOrderAcrossInterleavedAppResults() {
+        let appA = makeProvider(id: "xyz.machud.a", name: "AppA", socketPath: "/tmp/a.sock")
+        let appB = makeProvider(id: "xyz.machud.b", name: "AppB", socketPath: "/tmp/b.sock")
+        // Out-of-order sourceOrder from App A bracketing App B at equal score must still obey
+        // strict weak ordering (using input offset order).
+        let rows = SearchRanking.appResults([
+            AppSearchHit(provider: appA, result: HUDSearchResult(id: "a2", title: "Second A", action: "open", score: 0.5), order: 2),
+            AppSearchHit(provider: appB, result: HUDSearchResult(id: "b1", title: "First B", action: "open", score: 0.5), order: 1),
+            AppSearchHit(provider: appA, result: HUDSearchResult(id: "a0", title: "First A", action: "open", score: 0.5), order: 0),
+        ])
+        let merged = SearchRanking.merge(rows, files: [])
+        XCTAssertEqual(merged.map(\.title), ["Second A", "First B", "First A"])
+    }
 }

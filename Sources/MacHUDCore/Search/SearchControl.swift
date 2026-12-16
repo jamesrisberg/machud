@@ -21,7 +21,7 @@ final class SearchControl {
 
     let engine: SearchEngine
     private(set) weak var bar: SearchBarPresenting?
-    /// How long `search query` waits for Stash and Spotlight.
+    /// How long `search query` waits for running apps and Spotlight.
     var collectTimeout: TimeInterval = 2
 
     init(engine: SearchEngine, bar: SearchBarPresenting) {

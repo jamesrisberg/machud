@@ -89,8 +89,15 @@ final class SearchModel: ObservableObject {
             return
         }
         immediate = engine.immediate(text)
-        // Keep previous app results whose title/subtitle still match until fresh replies land.
+        // Prune providers that stopped running, and keep remaining app results whose title/subtitle
+        // still match until fresh replies land.
+        let liveProviders = Set(engine.appSearch?.providerIDs ?? [])
+        appHitsOrder.removeAll { !liveProviders.contains($0) }
         for (appID, hits) in appHitsByProvider {
+            guard liveProviders.contains(appID) else {
+                appHitsByProvider.removeValue(forKey: appID)
+                continue
+            }
             appHitsByProvider[appID] = hits.filter { hit in
                 [hit.result.title, hit.result.subtitle ?? ""].contains { FuzzyMatch.score(text, $0) != nil }
             }
@@ -268,11 +275,14 @@ final class SearchModel: ObservableObject {
         schedule(0) { [weak self] in self?.perform(action) }
     }
 
-    /// Stops any search still out (the bar closed).
+    /// Stops any search still out (the bar closed) and drops cached async results.
     func stop() {
         generation += 1
         fileTask?.cancel()
         fileTask = nil
+        appHitsOrder = []
+        appHitsByProvider = [:]
+        fileHits = []
         resetMode()
     }
 }

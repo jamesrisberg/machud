@@ -560,4 +560,69 @@ final class ShortcutRegistryTests: XCTestCase {
         ])
         XCTAssertEqual(enabled[HUDHotKey(key: "space", modifiers: ["command"]).canonical], "Show Spotlight search")
     }
+
+    func testErrorStateReplyDoesNotMarkAppSelfManaged() {
+        let app = makeApp(commands: [
+            HUDCommand(id: "toggle", title: "Show Stash", panel: "main",
+                       hotkey: HUDHotKey(key: "v", modifiers: ["control", "option"]))
+        ])
+        let reg = makeRegistry(apps: [app], hostsHotkeys: true)
+        XCTAssertEqual(reg.entry(id: "xyz.machud.stash/toggle")?.status, .preRegistered)
+
+        // App starts; `state` returns an error (`ok: false`) while `hello` is still in flight.
+        connector.reachable.insert(app.socketPath)
+        connector.stateReply = ["ok": false, "error": "busy"]
+        connector.deferred = []
+        workspace.start(app.id, pid: 9400)
+        clock.runQueued()
+
+        XCTAssertEqual(supervisor.record(app.id)?.hotkeysKnown, false,
+                       "an error state reply must not mark hotkeysKnown or flip the app to appManaged")
+        XCTAssertEqual(reg.entry(id: "xyz.machud.stash/toggle")?.status, .preRegistered)
+        XCTAssertTrue(registrar.registeredChords.contains(HUDHotKey(key: "v", modifiers: ["control", "option"])))
+
+        // Now `hello` answers with hasReleased == true -> transitions cleanly to .registered.
+        connector.replies["hello"] = [
+            "ok": true, "hudkit": "0.6.0",
+            "hotkeys": ["hosted": true, "enabled": true, "registered": [], "failed": [], "hostFile": hostURL.path]
+        ]
+        while let next = connector.deferred?.first {
+            connector.deferred?.removeFirst()
+            next.reply()
+        }
+        XCTAssertEqual(reg.entry(id: "xyz.machud.stash/toggle")?.status, .registered)
+    }
+
+    func testAppTerminatingMidHoldClearsActiveHoldSoNextPressWorks() {
+        let holdCmd = HUDCommand(id: "quick-draw", title: "Quick Draw", action: "quick-draw",
+                                 hotkey: HUDHotKey(key: "g", modifiers: ["control", "option"]),
+                                 trigger: .hold, palette: false)
+        let app = makeApp(commands: [holdCmd])
+        workspace.running[app.id] = [9500]
+        connector.reachable.insert(app.socketPath)
+        connector.stateReply = [
+            "ok": true, "panels": [],
+            "hotkeys": ["hosted": true, "enabled": true, "registered": [], "failed": [], "hostFile": hostURL.path]
+        ]
+        let reg = makeRegistry(apps: [app], hostsHotkeys: true)
+        let chord = HUDHotKey(key: "g", modifiers: ["control", "option"])
+
+        // Key down starts an active hold, then app crashes/terminates before key up arrives.
+        registrar.press(chord)
+        XCTAssertEqual(connector.requests.filter { $0.command == "action" }.map { $0.args["phase"] }, ["press"])
+
+        workspace.stop(app.id)
+        XCTAssertEqual(reg.entry(id: "xyz.machud.stash/quick-draw")?.status, .preRegistered)
+
+        // App restarts and re-acknowledges.
+        connector.requests.removeAll()
+        workspace.start(app.id, pid: 9501)
+        clock.runQueued()
+        XCTAssertEqual(reg.entry(id: "xyz.machud.stash/quick-draw")?.status, .registered)
+
+        // Subsequent press MUST fire (must not be wedged by stale activeHolds entry).
+        registrar.press(chord)
+        registrar.release(chord)
+        XCTAssertEqual(connector.requests.filter { $0.command == "action" }.map { $0.args["phase"] }, ["press", "release"])
+    }
 }

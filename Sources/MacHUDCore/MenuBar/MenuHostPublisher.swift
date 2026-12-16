@@ -2,8 +2,9 @@ import AppKit
 import HUDKit
 
 /// Keeps `host.json` (HUDKit's `HUDMenuHost`) saying whether this MacHUD hosts the sibling
-/// apps' menus, so their `HUDStatusItemPolicy` hides or shows their own status items: written
-/// at launch and every `refreshInterval`, rewritten when `menuBar.consumeSiblings` changes,
+/// apps' menus (`hostsMenus`, so `HUDStatusItemPolicy` hides or shows their status items) and
+/// command shortcuts (`hostsHotkeys`, so `HUDCommandHotKeys` releases or reclaims their default
+/// chords): written at launch and every `refreshInterval`, rewritten when either flag changes,
 /// removed on quit (only if it is still ours).
 @MainActor
 final class MenuHostPublisher {

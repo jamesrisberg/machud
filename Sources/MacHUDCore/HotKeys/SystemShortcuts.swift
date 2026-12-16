@@ -41,10 +41,10 @@ enum SystemShortcuts {
     static let defaultSpotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
 
     /// Reads the live `com.apple.symbolichotkeys` domain and returns enabled shortcuts keyed by
-    /// canonical `HUDHotKey`.
+    /// canonical `HUDHotKey`. When the domain is absent (fresh macOS account), delegates to
+    /// `parse(plist: [:])` so default Spotlight ⌘Space is still reported.
     static func current() -> [HUDHotKey: String] {
-        guard let plist = Spaces.readDomain("com.apple.symbolichotkeys") else { return [:] }
-        return parse(plist: plist)
+        parse(plist: Spaces.readDomain("com.apple.symbolichotkeys") ?? [:])
     }
 
     /// Parses a decoded `com.apple.symbolichotkeys` plist into enabled canonical chords → label.

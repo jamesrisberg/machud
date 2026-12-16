@@ -492,6 +492,12 @@ final class ShortcutRegistry: ObservableObject {
             }
         }
 
+        // Clear active holds for any app that is no longer hosted (e.g. terminated mid-hold).
+        for (id, hold) in activeHolds where appModes[hold.appID] != .hosted {
+            releaseActiveHoldIfNeeded(id)
+            activeHolds.removeValue(forKey: id)
+        }
+
         // Third pass: compute wanted app registrations, unregister dropped/changed ones, register new ones.
         var wantedAppEntries: [String: (chord: HUDHotKey, app: ExternalApp, command: HUDCommand)] = [:]
         for draft in drafts {
@@ -863,7 +869,7 @@ final class ShortcutRegistry: ObservableObject {
         }
     }
 
-    /// Parses `"ctrl+alt+s"`, `"⌘space"`, `"f5"`, etc. into a `HUDHotKey`.
+    /// Parses `"ctrl+alt+s"`, `"⌘+space"`, `"f5"`, etc. into a `HUDHotKey`.
     nonisolated static func parseHotKeyText(_ text: String) -> HUDHotKey? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

@@ -440,7 +440,9 @@ final class AppSupervisor {
         guard let record = records[id] else { return }
         connector.request(path: record.app.socketPath, command: "state", args: [:]) { [weak self] result in
             if case .success(let response) = result {
-                self?.recordHotKeys(fromReply: response, id: id)
+                if response["ok"] as? Bool != false {
+                    self?.recordHotKeys(fromReply: response, id: id)
+                }
                 self?.handle(response, from: id)
             }
         }
@@ -460,7 +462,7 @@ final class AppSupervisor {
     }
 
     private func recordHotKeys(fromReply reply: [String: Any], id: String) {
-        guard let record = records[id] else { return }
+        guard reply["ok"] as? Bool != false, let record = records[id] else { return }
         if let state = HUDCommandHotKeys.State(reply: reply) {
             if !record.hotkeysKnown || record.hotkeys != state {
                 record.hotkeysKnown = true

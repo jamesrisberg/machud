@@ -263,13 +263,8 @@ enum SearchRanking {
             let a = lhs.element, b = rhs.element
             if a.score != b.score { return a.score > b.score }
             if a.kind != b.kind { return a.kind.tieOrder < b.kind.tieOrder }
-            // Preserve app-provided order for equal/unscored app search results.
-            if a.kind == .appResult, let ao = a.sourceOrder, let bo = b.sourceOrder {
-                if a.appResult?.appID == b.appResult?.appID {
-                    return ao < bo
-                }
-                return lhs.offset < rhs.offset
-            }
+            // Preserve app-provided arrival order for equal/unscored app search results.
+            if a.kind == .appResult { return lhs.offset < rhs.offset }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
         }.map(\.element)
         return Array(top.prefix(maxRanked)) + Array(files.prefix(maxFiles))
