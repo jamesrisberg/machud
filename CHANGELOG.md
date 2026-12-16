@@ -24,12 +24,17 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
   commands with filtering, a key recorder, clash warnings, reset-to-default, and disable controls.
 - A dedicated **Search** page in Settings showing the search bar's activation shortcut, built-in
   sources, app search providers, and apps offering commands in search.
-- **Custom wake words and local "Hey Computer" preset**: Train `"Hey Computer"` or your own
-  wake phrase directly on your Mac in **Settings → Voice → Wake word → Use my own phrase…**
-  (and via `machud voice wake`). Training runs in a separate low-priority background process
-  using Kokoro speech synthesis and MLX with zero large negative-bank downloads, gives live
-  phrase-quality advice, lets you record 3–5 optional voice samples with a **Delete recordings**
-  button, and keeps Parakeet speech confirmation on every wake.
+- **Bundled "Hey Computer" preset and custom wake words**: `"Hey Computer"` now ships bundled
+  as an Apache-2.0 preset for immediate use once the shared 2.4 MB wake feature models are
+  downloaded (or reused from Hey Jarvis), and can be retrained anytime with optional personal
+  voice samples. Create and train your own wake phrases directly on your Mac in **Settings →
+  Voice → Wake word → Use my own phrase…** (and via `machud voice wake`): training runs in a
+  separate low-priority background process using Kokoro speech synthesis and MLX with zero large
+  negative-bank downloads, live phrase-quality advice, multi-line progress status, optional 3–5
+  voice samples with a **Delete recordings** button, and Parakeet speech confirmation on every
+  wake. Switching wake phrases automatically applies each model's recommended sensitivity
+  threshold (0.53 for Hey Jarvis, 0.70 or the calibrated threshold for Hey Computer and custom
+  phrases), while remaining manually adjustable with the Sensitivity slider.
 
 ### Changed
 - **Revamped Settings window with sidebar navigation and cross-app search.** The crowded top tab bar

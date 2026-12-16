@@ -602,8 +602,8 @@ final class WakeWordTests: XCTestCase {
         settings.wakePhrase = "Hey Computer"
         listener.start(settings)
         XCTAssertEqual(problems.last,
-                       WakeFailure(reason: "Train the Hey Computer model to use the wake word.", retryable: false),
-                       "Hey Computer is a locally trainable preset")
+                       WakeFailure(reason: "Download the wake feature models to use “Hey Computer”.", retryable: false),
+                       "Hey Computer ships bundled and needs the shared wake feature models to run")
         settings.wakePhrase = "Hey Unknown"
         listener.start(settings)
         XCTAssertEqual(problems.last,

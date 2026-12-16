@@ -63,18 +63,42 @@ final class CustomWakeCoordinator {
     func allWakeModels() -> [WakePhraseModel] {
         var result: [WakePhraseModel] = []
         let records = store.listRecords()
+        let featuresInstalled = isFeaturesInstalled()
         let presetRecord = records.first { $0.id == WakeModels.heyComputerID }
         let presetCount = store.listEnrollments(forID: WakeModels.heyComputerID).count
+        let presetIsBundled = !store.hasLocalWeights(forID: WakeModels.heyComputerID)
+            && store.hasBundledPreset(forID: WakeModels.heyComputerID)
         result.append(.trainablePreset(
             record: presetRecord,
             weightsBytes: weightsSize(forID: WakeModels.heyComputerID),
-            enrollmentCount: presetCount
+            enrollmentCount: presetCount,
+            isBundled: presetIsBundled,
+            featuresInstalled: featuresInstalled
         ))
         for record in records where record.id != WakeModels.heyComputerID && !record.isPreset {
-            result.append(.custom(record: record, weightsBytes: weightsSize(forID: record.id)))
+            result.append(.custom(
+                record: record,
+                weightsBytes: weightsSize(forID: record.id),
+                featuresInstalled: featuresInstalled
+            ))
         }
         result.append(contentsOf: builtInModels)
         return result
+    }
+
+    /// Finds a wake model by its id (`hey-computer`, `hey-jarvis`, custom slug) or phrase name.
+    func wakeModel(matching idOrPhrase: String) -> WakePhraseModel? {
+        let key = TriggerPhrase.normalize(idOrPhrase)
+        return allWakeModels().first {
+            $0.id == idOrPhrase || $0.matches(phrase: idOrPhrase) || TriggerPhrase.normalize($0.id) == key
+        }
+    }
+
+    /// Recommended detection threshold for a wake model id or phrase (`0.53` for built-in models
+    /// such as Hey Jarvis; `metadata.recommendedThreshold`, default `0.70`, for bundled Hey Computer
+    /// and trained custom MLX models).
+    func recommendedThreshold(forWakeWordID idOrPhrase: String) -> Double? {
+        wakeModel(matching: idOrPhrase)?.recommendedThreshold
     }
 
     func statusPayload() -> [String: Any] {
@@ -217,6 +241,9 @@ final class CustomWakeCoordinator {
         guard !builtInModels.contains(where: { $0.id == validID }) else {
             return .failure(CommandError(message: "Built-in model \(validID) cannot be deleted."))
         }
+        guard validID != WakeModels.heyComputerID else {
+            return .failure(CommandError(message: "Preset model \(validID) cannot be deleted."))
+        }
         if trainer.status.isRunning, trainer.status.id == validID {
             return .failure(CommandError(message: "Cancel training before deleting \(validID)."))
         }
@@ -269,7 +296,7 @@ final class CustomWakeCoordinator {
     }
 
     private func weightsSize(forID id: String) -> Int64 {
-        let url = store.weightsURL(forID: id)
+        guard let url = store.resolvedWeightsURL(forID: id) else { return 0 }
         let values = try? url.resourceValues(forKeys: [.fileSizeKey])
         return Int64(values?.fileSize ?? 0)
     }

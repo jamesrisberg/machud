@@ -182,15 +182,16 @@ final class WakeEnrollmentTests: XCTestCase {
             "id": "hey-computer",
             "phrase": "Hey Computer",
             "manifestId": "hey-computer",
-            "installed": trainedIDs.contains("hey-computer"),
+            "installed": true,
             "downloading": false,
-            "progress": trainedIDs.contains("hey-computer") ? 1.0 : 0.0,
-            "bytes": 0,
+            "progress": 1.0,
+            "bytes": 411_499,
             "kind": "trainablePreset",
             "canTrain": true,
-            "canDelete": trainedIDs.contains("hey-computer"),
+            "canDelete": false,
             "enrollmentCount": clipsByID["hey-computer"]?.count ?? 0,
-            "note": "Permitted-licence preset trained locally on this Mac using Kokoro and MLX.",
+            "recommendedThreshold": 0.70,
+            "note": "Built-in Apache-2.0 preset (Kokoro + MLX). Ready to use, or retrain with your voice.",
         ]]
         let customIDs = Set(clipsByID.keys).union(trainedIDs).subtracting(["hey-computer"])
         for id in customIDs.sorted() {
@@ -207,10 +208,13 @@ final class WakeEnrollmentTests: XCTestCase {
                 "canTrain": true,
                 "canDelete": true,
                 "enrollmentCount": clipsByID[id]?.count ?? 0,
+                "recommendedThreshold": 0.74,
                 "note": "Custom phrase trained locally on this Mac.",
             ])
         }
-        list.append(host.wake)
+        var builtIn = host.wake
+        builtIn["recommendedThreshold"] = 0.53
+        list.append(builtIn)
         return list
     }
 
@@ -226,6 +230,10 @@ final class WakeEnrollmentTests: XCTestCase {
         supervisor.start()
         let settingsModel = voice.settingsModel
         XCTAssertTrue(spin(until: { settingsModel.status == .ready && settingsModel.wakeFeatures?.installed == true }))
+        let preset = try XCTUnwrap(settingsModel.wakePhrases.first { $0.id == "hey-computer" })
+        XCTAssertTrue(preset.model.installed)
+        XCTAssertTrue(preset.canTrain)
+        XCTAssertFalse(preset.canDelete)
 
         let fakeRecorder = FakeEnrollmentRecorder()
         let enrollment = WakeEnrollmentModel(settingsModel: settingsModel, makeRecorder: { fakeRecorder })
@@ -296,6 +304,10 @@ final class WakeEnrollmentTests: XCTestCase {
                        .forward("wake", ["action": "status"]))
         XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "advice": "1", "phrase": "Hey Lantern"]),
                        .forward("wake", ["action": "advice", "phrase": "Hey Lantern"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "select": "1", "id": "hey-computer"]),
+                       .forward("wake", ["action": "select", "id": "hey-computer"]))
+        XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "select": "1", "phrase": "Hey Jarvis"]),
+                       .forward("wake", ["action": "select", "phrase": "Hey Jarvis"]))
         XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "train": "1", "phrase": "Hey Computer", "preset": "true"]),
                        .forward("wake", ["action": "train", "phrase": "Hey Computer", "preset": "true"]))
         XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "cancel": "1"]),
@@ -310,9 +322,41 @@ final class WakeEnrollmentTests: XCTestCase {
         XCTAssertEqual(try VoiceCommand.parse(["_": "wake", "delete": "1", "id": "hey-lantern"]),
                        .forward("wake", ["action": "delete", "id": "hey-lantern"]))
 
+        XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "select": "1"]))
         XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "train": "1"]))
         XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "add-enrollment": "1", "phrase": "Hey Lantern", "path": "relative.wav"]))
         XCTAssertThrowsError(try VoiceCommand.parse(["_": "wake", "delete": "1"]))
+    }
+
+    func testSettingsModelAppliesRecommendedThresholdWhenSwitchingWakePhrases() throws {
+        trainedIDs.insert("hey-lantern")
+        supervisor.start()
+        let settingsModel = voice.settingsModel
+        XCTAssertTrue(spin(until: { settingsModel.status == .ready && settingsModel.wakePhrases.count == 3 }))
+
+        var done = false
+        settingsModel.setWakePhrase("Hey Jarvis") { done = true }
+        XCTAssertTrue(spin(until: { done }))
+        XCTAssertEqual(settingsModel.string("voice.wakePhrase"), "Hey Jarvis")
+        XCTAssertEqual(settingsModel.double("voice.wakeThreshold"), 0.53, accuracy: 1e-6)
+
+        done = false
+        settingsModel.setWakePhrase("Hey Computer") { done = true }
+        XCTAssertTrue(spin(until: { done }))
+        XCTAssertEqual(settingsModel.string("voice.wakePhrase"), "Hey Computer")
+        XCTAssertEqual(settingsModel.double("voice.wakeThreshold"), 0.70, accuracy: 1e-6)
+
+        done = false
+        settingsModel.setWakePhrase("Hey Lantern") { done = true }
+        XCTAssertTrue(spin(until: { done }))
+        XCTAssertEqual(settingsModel.string("voice.wakePhrase"), "Hey Lantern")
+        XCTAssertEqual(settingsModel.double("voice.wakeThreshold"), 0.74, accuracy: 1e-6)
+
+        // Manual sensitivity slider adjustment stays intact afterward.
+        done = false
+        settingsModel.set("voice.wakeThreshold", 0.62) { done = true }
+        XCTAssertTrue(spin(until: { done }))
+        XCTAssertEqual(settingsModel.double("voice.wakeThreshold"), 0.62, accuracy: 1e-6)
     }
 
     func testDisconnectedSettingsModelAlwaysCallsCompletionAndCleansTempEnrollmentWAV() throws {

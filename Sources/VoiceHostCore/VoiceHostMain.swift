@@ -138,20 +138,23 @@ final class VoiceHost {
         for (id, model) in models {
             model.onChange = { [weak self] in
                 guard let self else { return }
+                if id == "wake-features", model.status.installed {
+                    controller.updateWakeModels(customWake.allWakeModels())
+                }
                 VoiceHostCommands.publishModels(models, wake: controller.wakeModels,
                                                 wakeTraining: customWake.trainingStatus, on: server)
                 // Dictation uses a newly installed speech model from the next take.
                 if id == "parakeet", model.status.installed { dictation.prepareEngine() }
-                if id == "wake-features", model.status.installed { controller.wakeModelsChanged() }
             }
         }
         for wake in builtInWakeModels {
             wake.store.onChange = { [weak self] in
                 guard let self else { return }
+                // The wake word listens as soon as its model is installed, and shared features
+                // inside a built-in wake model also satisfy local presets/custom phrases.
+                controller.updateWakeModels(customWake.allWakeModels())
                 VoiceHostCommands.publishModels(models, wake: controller.wakeModels,
                                                 wakeTraining: customWake.trainingStatus, on: server)
-                // The wake word listens as soon as its model is installed.
-                controller.wakeModelsChanged()
             }
         }
         customWake.onModelsChanged = { [weak self] updated, reloadActive in

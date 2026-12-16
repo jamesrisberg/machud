@@ -160,8 +160,11 @@ final class VoiceHostCommands {
                   let decoded = try? JSONDecoder().decode(VoiceHostSettings.self, from: data)
             else { return ["ok": false, "error": "settings= must be a JSON object"] }
             if let invalid = VoiceHostSettings.invalidChoice(in: object) { return ["ok": false, "error": invalid] }
-            // Turning the wake word on with a phrase no model detects saves one that has a model.
-            let settings = controller.resolvingWakePhrase(decoded)
+            // Turning the wake word on with a phrase no model detects saves one that has a model,
+            // and switching phrases auto-applies that model's recommended threshold unless the
+            // caller explicitly set a different threshold in the same update.
+            let resolved = controller.resolvingWakePhrase(decoded)
+            let settings = controller.applyingRecommendedThreshold(to: resolved, from: controller.settings)
             do {
                 try store.save(settings)
             } catch {
@@ -315,7 +318,7 @@ final class VoiceHostCommands {
                                                        wakeTraining: customWake?.trainingStatus)) { $1 }
     }
 
-    /// `wake status|list|advice|train|cancel|add-enrollment|delete-recordings|delete`: manages
+    /// `wake status|list|advice|select|train|cancel|add-enrollment|delete-recordings|delete`: manages
     /// locally trained wake models (`"Hey Computer"` preset and custom user phrases) and their
     /// optional local enrolment recordings.
     private func wakeCommand(_ args: [String: String]) -> [String: Any] {
@@ -328,6 +331,33 @@ final class VoiceHostCommands {
         case "advice":
             let phrase = args["phrase"] ?? ""
             return ["ok": true].merging(customWake.advice(for: phrase)) { $1 }
+        case "select":
+            let target = (args["id"] ?? args["phrase"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !target.isEmpty else {
+                return ["ok": false, "error": "wake select needs id= or phrase="]
+            }
+            guard let model = customWake.wakeModel(matching: target) else {
+                return ["ok": false, "error": "Unknown wake word “\(target)”."]
+            }
+            var next = controller.settings
+            next.voice.wakePhrase = model.phrase
+            if let recommended = customWake.recommendedThreshold(forWakeWordID: model.id) {
+                next.voice.wakeThreshold = recommended
+            }
+            do {
+                try store.save(next)
+            } catch {
+                return ["ok": false, "error": "could not save \(store.url.path): \(error.localizedDescription)"]
+            }
+            let stored = store.load()
+            controller.apply(stored)
+            return [
+                "ok": true,
+                "id": model.id,
+                "phrase": model.phrase,
+                "wakeThreshold": stored.voice.wakeThreshold,
+                "settings": Self.jsonObject(stored),
+            ]
         case "train":
             guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return ["ok": false, "error": "wake train needs phrase="]
@@ -377,7 +407,7 @@ final class VoiceHostCommands {
             }
         case let other:
             return ["ok": false,
-                    "error": "wake takes status, list, advice, train, cancel, add-enrollment, delete-recordings or delete, not \(other)"]
+                    "error": "wake takes status, list, advice, select, train, cancel, add-enrollment, delete-recordings or delete, not \(other)"]
         }
     }
 

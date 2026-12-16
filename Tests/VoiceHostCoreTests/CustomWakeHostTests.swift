@@ -218,15 +218,29 @@ final class CustomWakeHostTests: XCTestCase {
             customWake: coordinator
         )
 
-        // 1. Status lists Hey Computer (trainablePreset) + Hey Jarvis (builtIn)
+        // 1. Status lists Hey Computer (bundled trainablePreset) + Hey Jarvis (builtIn)
         let status = commands.handle("wake", ["action": "status"])
         XCTAssertEqual(status["ok"] as? Bool, true)
         let models = try XCTUnwrap(status["models"] as? [[String: Any]])
         XCTAssertEqual(models.map { $0["id"] as? String }, ["hey-computer", "hey-jarvis"])
         XCTAssertEqual(models[0]["kind"] as? String, "trainablePreset")
         XCTAssertEqual(models[0]["canTrain"] as? Bool, true)
+        XCTAssertEqual(models[0]["canDelete"] as? Bool, false)
+        XCTAssertEqual(models[0]["installed"] as? Bool, true)
+        XCTAssertGreaterThan((models[0]["bytes"] as? NSNumber)?.int64Value ?? 0, 100_000)
         XCTAssertEqual(models[1]["kind"] as? String, "builtIn")
         XCTAssertEqual(models[1]["canTrain"] as? Bool, false)
+
+        // When wake-features isn't downloaded yet, prerequisite state surfaces clearly while
+        // Hey Computer weights remain bundled & installed.
+        features.update { $0.installed = false }
+        let statusNoFeatures = commands.handle("wake", ["action": "status"])
+        let prereqsNoFeatures = try XCTUnwrap(statusNoFeatures["prerequisites"] as? [String: Any])
+        XCTAssertEqual(prereqsNoFeatures["featuresInstalled"] as? Bool, false)
+        let modelsNoFeatures = try XCTUnwrap(statusNoFeatures["models"] as? [[String: Any]])
+        XCTAssertEqual(modelsNoFeatures[0]["installed"] as? Bool, true)
+        XCTAssertTrue((modelsNoFeatures[0]["note"] as? String ?? "").contains("wake features"))
+        features.update { $0.installed = true }
 
         // Downloading hey-computer is refused with helpful guidance.
         let dlPreset = commands.handle("models", ["action": "download", "id": "hey-computer"])
@@ -306,13 +320,92 @@ final class CustomWakeHostTests: XCTestCase {
         XCTAssertEqual(afterClipDelete?.store.status.installed, true, "weights must survive deleting recordings")
         XCTAssertEqual(afterClipDelete?.enrollmentCount, 0)
 
-        // 8. Delete custom model removes it; deleting built-in hey-jarvis is refused
+        // 8. Delete custom model removes it; deleting built-in hey-jarvis or preset hey-computer is refused
         let refusedBuiltIn = commands.handle("wake", ["action": "delete", "id": "hey-jarvis"])
         XCTAssertEqual(refusedBuiltIn["ok"] as? Bool, false)
+
+        let refusedPreset = commands.handle("wake", ["action": "delete", "id": "hey-computer"])
+        XCTAssertEqual(refusedPreset["ok"] as? Bool, false)
+        XCTAssertTrue((refusedPreset["error"] as? String ?? "").contains("cannot be deleted"))
 
         let deletedModel = commands.handle("wake", ["action": "delete", "id": "hey-lantern"])
         XCTAssertEqual(deletedModel["ok"] as? Bool, true)
         XCTAssertNil(controller.wakeModels.first { $0.id == "hey-lantern" })
+    }
+
+    func testRecommendedThresholdAutoAppliesWhenSwitchingWakePhrasesAndAllowsManualOverride() throws {
+        _ = try writeTinyWeights(id: "hey-lantern", phrase: "Hey Lantern")
+        let controller = VoiceHostController(
+            settings: VoiceHostSettings(),
+            dictation: FakeDictation(),
+            keys: nil,
+            brain: nil,
+            speaker: nil,
+            wake: nil,
+            wakeModels: coordinator.allWakeModels(),
+            brainStateRoot: root,
+            schedule: { _, _ in }
+        )
+        controller.start()
+        let commands = VoiceHostCommands(
+            controller: controller,
+            store: VoiceHostSettingsStore(directory: root),
+            secrets: InMemoryVoiceSecretStore(),
+            version: "0.6.3",
+            models: ["kokoro": kokoro, "wake-features": features],
+            customWake: coordinator
+        )
+
+        // Single-source-of-truth helper reports calibrated threshold for each model kind.
+        XCTAssertEqual(coordinator.recommendedThreshold(forWakeWordID: "hey-jarvis") ?? -1, 0.53, accuracy: 1e-6)
+        XCTAssertEqual(coordinator.recommendedThreshold(forWakeWordID: "hey-computer") ?? -1, 0.70, accuracy: 1e-6)
+        XCTAssertEqual(coordinator.recommendedThreshold(forWakeWordID: "hey-lantern") ?? -1, 0.72, accuracy: 1e-6)
+        XCTAssertNil(coordinator.recommendedThreshold(forWakeWordID: "unknown-phrase"))
+
+        // 1. `wake select` switches phrase and applies recommended threshold.
+        let selectJarvis = commands.handle("wake", ["action": "select", "id": "hey-jarvis"])
+        XCTAssertEqual(selectJarvis["ok"] as? Bool, true, "\(selectJarvis)")
+        XCTAssertEqual(controller.settings.voice.wakePhrase, "Hey Jarvis")
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.53, accuracy: 1e-6)
+
+        let selectComputer = commands.handle("wake", ["action": "select", "id": "hey-computer"])
+        XCTAssertEqual(selectComputer["ok"] as? Bool, true, "\(selectComputer)")
+        XCTAssertEqual(controller.settings.voice.wakePhrase, "Hey Computer")
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.70, accuracy: 1e-6)
+
+        let selectCustom = commands.handle("wake", ["action": "select", "phrase": "Hey Lantern"])
+        XCTAssertEqual(selectCustom["ok"] as? Bool, true, "\(selectCustom)")
+        XCTAssertEqual(controller.settings.voice.wakePhrase, "Hey Lantern")
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.72, accuracy: 1e-6)
+
+        let selectUnknown = commands.handle("wake", ["action": "select", "id": "nope"])
+        XCTAssertEqual(selectUnknown["ok"] as? Bool, false)
+
+        // 2. Manual Sensitivity adjustment on the same phrase is preserved.
+        let manualAdjust = commands.handle("settings", [
+            "action": "set",
+            "settings": #"{"voice":{"wakePhrase":"Hey Lantern","wakeThreshold":0.61}}"#,
+        ])
+        XCTAssertEqual(manualAdjust["ok"] as? Bool, true)
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.61, accuracy: 1e-6)
+
+        // 3. `settings set` switching phrase without changing threshold auto-applies target's recommended threshold.
+        let switchViaSettings = commands.handle("settings", [
+            "action": "set",
+            "settings": #"{"voice":{"wakePhrase":"Hey Jarvis","wakeThreshold":0.61}}"#,
+        ])
+        XCTAssertEqual(switchViaSettings["ok"] as? Bool, true)
+        XCTAssertEqual(controller.settings.voice.wakePhrase, "Hey Jarvis")
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.53, accuracy: 1e-6)
+
+        // 4. Explicit threshold supplied alongside a phrase switch is respected.
+        let explicitSwitch = commands.handle("settings", [
+            "action": "set",
+            "settings": #"{"voice":{"wakePhrase":"Hey Computer","wakeThreshold":0.65}}"#,
+        ])
+        XCTAssertEqual(explicitSwitch["ok"] as? Bool, true)
+        XCTAssertEqual(controller.settings.voice.wakePhrase, "Hey Computer")
+        XCTAssertEqual(controller.settings.voice.wakeThreshold, 0.65, accuracy: 1e-6)
     }
 
     // MARK: - WakeWordListener + Stage-2 Parakeet Confirmation
@@ -321,18 +414,19 @@ final class CustomWakeHostTests: XCTestCase {
         let featuresDir = root.appendingPathComponent("features", isDirectory: true)
         try FileManager.default.createDirectory(at: featuresDir, withIntermediateDirectories: true)
 
-        var builtRecords: [CustomWakeRecord] = []
+        var featuresAvailable = false
+        var builtRecords: [(record: CustomWakeRecord, weightsURL: URL)] = []
         var problems: [WakeFailure] = []
         let source = StubWakeAudioSource()
 
         let listener = WakeWordListener(
             modelsRoot: modelsRoot,
-            makeCustomDetector: { record, _, _ in
-                builtRecords.append(record)
+            makeCustomDetector: { record, _, weightsURL in
+                builtRecords.append((record, weightsURL))
                 return InProcessWakeDetector(engine: StubWakeEngine(), phrase: record.phrase, model: record.id)
             },
             makeSource: { source },
-            resolveFeatures: { _ in featuresDir }
+            resolveFeatures: { _ in featuresAvailable ? featuresDir : nil }
         )
         listener.onProblem = { problems.append($0) }
 
@@ -340,23 +434,30 @@ final class CustomWakeHostTests: XCTestCase {
         settings.wakeWordEnabled = true
         settings.wakePhrase = "Hey Computer"
 
-        // Before training: helpful message telling user to train Hey Computer.
+        // Bundled Hey Computer without wake-features installed surfaces a clear prerequisite message.
         listener.start(settings)
-        XCTAssertEqual(problems.last?.reason, "Train the Hey Computer model to use the wake word.")
+        XCTAssertEqual(problems.last?.reason, "Download the wake feature models to use “Hey Computer”.")
         XCTAssertEqual(problems.last?.retryable, false)
         XCTAssertTrue(builtRecords.isEmpty)
 
-        // After training: loads NativeWakeEngine via makeCustomDetector seam.
-        _ = try writeTinyWeights(id: WakeModels.heyComputerID, phrase: "Hey Computer", isPreset: true)
+        // Once wake-features are present, bundled Hey Computer loads immediately with zero training.
+        featuresAvailable = true
         listener.start(settings)
         XCTAssertEqual(builtRecords.count, 1)
-        XCTAssertEqual(builtRecords.first?.id, "hey-computer")
+        XCTAssertEqual(builtRecords.last?.record.id, "hey-computer")
+        XCTAssertTrue(builtRecords.last?.weightsURL.path.contains(CustomWakeStore.resourceBundleName) == true)
 
-        // Retraining updates updatedAt -> listener rebuilds with fresh weights.
+        // Retraining writes a local override -> listener reloads with local weights.
+        _ = try writeTinyWeights(id: WakeModels.heyComputerID, phrase: "Hey Computer", isPreset: true)
+        listener.start(settings)
+        XCTAssertEqual(builtRecords.count, 2, "local override must replace bundled preset")
+        XCTAssertEqual(builtRecords.last?.weightsURL, CustomWakeStore(modelsRoot: modelsRoot).weightsURL(forID: WakeModels.heyComputerID))
+
+        // Retraining again updates updatedAt -> listener rebuilds with fresh weights.
         Thread.sleep(forTimeInterval: 0.02)
         _ = try writeTinyWeights(id: WakeModels.heyComputerID, phrase: "Hey Computer", isPreset: true)
         listener.start(settings)
-        XCTAssertEqual(builtRecords.count, 2, "retraining must reload the detector with new weights")
+        XCTAssertEqual(builtRecords.count, 3, "retraining must reload the detector with new weights")
     }
 
     func testCustomWakeStillRequiresStageTwoParakeetConfirmation() throws {

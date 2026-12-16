@@ -77,14 +77,16 @@ final class WakeWordListener: WakeDriving {
 
     func start(_ settings: VoiceSettings) {
         let customStore = CustomWakeStore(modelsRoot: modelsRoot)
-        if let record = customStore.trainedRecord(forPhrase: settings.wakePhrase) {
+        if let record = customStore.trainedRecord(forPhrase: settings.wakePhrase),
+           let weightsURL = customStore.resolvedWeightsURL(forID: record.id)
+        {
             guard let featuresDir = resolveFeatures(modelsRoot) else {
                 release()
                 return unavailable("Download the wake feature models to use “\(record.phrase)”.")
             }
-            let weightsURL = customStore.weightsURL(forID: record.id)
+            let sourceTag = customStore.hasLocalWeights(forID: record.id) ? "local" : "bundled"
             let revision = Int64(record.updatedAt.timeIntervalSince1970 * 1000)
-            let key = ListenerKey(model: "custom:\(record.id):\(revision)",
+            let key = ListenerKey(model: "custom:\(record.id):\(sourceTag):\(revision)",
                                   threshold: settings.wakeThreshold, frames: settings.wakeFrames)
             startResolved(key: key, label: record.phrase) {
                 try makeCustomDetector(record, featuresDir, weightsURL)

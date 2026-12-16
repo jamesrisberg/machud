@@ -17,8 +17,8 @@ enum VoiceCommand: Equatable {
     static let subVerbs = ["state", "status", "hello", "action", "settings", "brain", "models", "wake", "history",
                            "secret", "conversation", "send", "transcribe", "card", "takes"]
     /// The actions `voice wake` accepts.
-    static let wakeActions = ["status", "list", "advice", "train", "cancel", "add-enrollment", "delete-recordings",
-                              "delete"]
+    static let wakeActions = ["status", "list", "advice", "select", "train", "cancel", "add-enrollment",
+                              "delete-recordings", "delete"]
     /// The states `card` takes.
     static let cardStates = ["peek", "pin", "expand", "close"]
 
@@ -155,7 +155,7 @@ enum VoiceCommand: Equatable {
         }
     }
 
-    /// `wake status|list|advice|train|cancel|add-enrollment|delete-recordings|delete`.
+    /// `wake status|list|advice|select|train|cancel|add-enrollment|delete-recordings|delete`.
     private static func wake(_ args: [String: String]) throws -> VoiceCommand {
         let inline = args["action"].flatMap { $0 == "1" ? nil : $0 }
         let flagged = wakeActions.first { args[$0] == "1" }
@@ -168,6 +168,16 @@ enum VoiceCommand: Equatable {
                 throw Invalid("voice wake advice needs phrase=")
             }
             return .forward("wake", ["action": "advice", "phrase": phrase])
+        case "select":
+            let id = args["id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let phrase = args["phrase"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (id != nil && !id!.isEmpty) || (phrase != nil && !phrase!.isEmpty) else {
+                throw Invalid("voice wake select needs id= or phrase=")
+            }
+            var out = ["action": "select"]
+            if let id, !id.isEmpty { out["id"] = id }
+            if let phrase, !phrase.isEmpty { out["phrase"] = phrase }
+            return .forward("wake", out)
         case "train":
             guard let phrase = args["phrase"], !phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw Invalid("voice wake train needs phrase=")

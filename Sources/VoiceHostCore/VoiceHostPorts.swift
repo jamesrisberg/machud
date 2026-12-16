@@ -156,18 +156,24 @@ final class StaticModelStatusStore: VoiceModelProviding {
 }
 
 /// A wake phrase the host can listen for: the model that detects it and that model's files.
-/// Built-in openWakeWord models are downloaded on request; `"Hey Computer"` and user custom
-/// phrases are trained locally on this Mac using Kokoro + MLX.
+/// Built-in openWakeWord models are downloaded on request; `"Hey Computer"` ships as a bundled
+/// Apache-2.0 preset (retrainable locally), and custom phrases are trained locally on this Mac
+/// using Kokoro + MLX.
 @MainActor
 struct WakePhraseModel {
     enum Kind: String, Equatable, Sendable {
         /// Pre-trained openWakeWord model downloaded on request (e.g. Hey Jarvis).
         case builtIn
-        /// Built-in phrase trained locally on this Mac using Kokoro + MLX (e.g. Hey Computer).
+        /// Built-in Apache-2.0 preset bundled in VoiceKit and retrainable on this Mac (Hey Computer).
         case trainablePreset
         /// User-created custom phrase trained locally on this Mac.
         case custom
     }
+
+    /// Recommended threshold for built-in openWakeWord classifiers (e.g. Hey Jarvis).
+    static let builtInRecommendedThreshold: Double = 0.53
+    /// Default recommended threshold for local MLX classifiers (Hey Computer and custom phrases).
+    static let defaultCustomRecommendedThreshold: Double = 0.70
 
     /// The socket's id for it (`hey-jarvis`, `hey-computer`, or a custom slug).
     let id: String
@@ -190,15 +196,15 @@ struct WakePhraseModel {
     var canTrain: Bool { kind != .builtIn }
     var canDelete: Bool {
         switch kind {
-        case .builtIn: return false
-        case .trainablePreset: return store.status.installed || enrollmentCount > 0
+        case .builtIn, .trainablePreset: return false
         case .custom: return true
         }
     }
 
     init(model: WakeModel, store: VoiceModelProviding) {
         self.init(id: Self.id(for: model.phrase), phrase: model.phrase, manifestID: model.manifest.id,
-                  licence: model.manifest.licence, redistributable: model.manifest.redistributable, store: store)
+                  licence: model.manifest.licence, redistributable: model.manifest.redistributable,
+                  recommendedThreshold: Self.builtInRecommendedThreshold, store: store)
     }
 
     init(id: String, phrase: String, manifestID: String, licence: String, redistributable: Bool,
@@ -218,8 +224,15 @@ struct WakePhraseModel {
         self.store = store
     }
 
-    /// The permitted-licence `"Hey Computer"` preset, trained locally on this Mac using Kokoro + MLX.
-    static func trainablePreset(record: CustomWakeRecord?, weightsBytes: Int64, enrollmentCount: Int) -> WakePhraseModel {
+    /// The pure Apache-2.0 `"Hey Computer"` preset bundled in VoiceKit (and retrainable locally on
+    /// this Mac using Kokoro + MLX).
+    static func trainablePreset(
+        record: CustomWakeRecord?,
+        weightsBytes: Int64,
+        enrollmentCount: Int,
+        isBundled: Bool = false,
+        featuresInstalled: Bool = true
+    ) -> WakePhraseModel {
         let installed = record?.trained == true
         let status = VoiceModelStatus(
             installed: installed, downloading: false, progress: installed ? 1 : 0, bytes: weightsBytes, error: nil
@@ -227,9 +240,20 @@ struct WakePhraseModel {
         let sampleNote = enrollmentCount > 0
             ? " (\(enrollmentCount) voice sample\(enrollmentCount == 1 ? "" : "s"))"
             : ""
-        let note = installed
-            ? "Trained locally on this Mac using Kokoro and MLX\(sampleNote)."
-            : "Permitted-licence preset trained locally on this Mac using Kokoro and MLX."
+        let note: String
+        if installed {
+            if isBundled {
+                note = featuresInstalled
+                    ? "Built-in Apache-2.0 preset (Kokoro + MLX)\(sampleNote). Ready to use, or retrain with your voice."
+                    : "Built-in Apache-2.0 preset (Kokoro + MLX)\(sampleNote). Download wake features (2.4 MB) to listen."
+            } else {
+                note = featuresInstalled
+                    ? "Trained locally on this Mac using Kokoro and MLX\(sampleNote)."
+                    : "Trained locally on this Mac\(sampleNote). Download wake features (2.4 MB) to listen."
+            }
+        } else {
+            note = "Permitted-licence preset trained locally on this Mac using Kokoro and MLX."
+        }
         return WakePhraseModel(
             id: WakeModels.heyComputerID,
             phrase: WakeModels.heyComputerPhrase,
@@ -238,14 +262,14 @@ struct WakePhraseModel {
             redistributable: true,
             kind: .trainablePreset,
             enrollmentCount: enrollmentCount,
-            recommendedThreshold: record?.recommendedThreshold,
+            recommendedThreshold: record?.recommendedThreshold ?? Self.defaultCustomRecommendedThreshold,
             note: note,
             store: StaticModelStatusStore(status: status)
         )
     }
 
     /// A user-created custom wake phrase stored in `CustomWakeStore`.
-    static func custom(record: CustomWakeRecord, weightsBytes: Int64) -> WakePhraseModel {
+    static func custom(record: CustomWakeRecord, weightsBytes: Int64, featuresInstalled: Bool = true) -> WakePhraseModel {
         let status = VoiceModelStatus(
             installed: record.trained, downloading: false, progress: record.trained ? 1 : 0,
             bytes: weightsBytes, error: nil
@@ -253,9 +277,14 @@ struct WakePhraseModel {
         let sampleNote = record.enrollmentCount > 0
             ? " (\(record.enrollmentCount) voice sample\(record.enrollmentCount == 1 ? "" : "s"))"
             : ""
-        let note = record.trained
-            ? "Custom phrase trained locally on this Mac\(sampleNote)."
-            : "Custom phrase ready to train on this Mac\(sampleNote)."
+        let note: String
+        if record.trained {
+            note = featuresInstalled
+                ? "Custom phrase trained locally on this Mac\(sampleNote)."
+                : "Custom phrase trained locally on this Mac\(sampleNote). Download wake features (2.4 MB) to listen."
+        } else {
+            note = "Custom phrase ready to train on this Mac\(sampleNote)."
+        }
         return WakePhraseModel(
             id: record.id,
             phrase: record.phrase,

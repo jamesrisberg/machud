@@ -587,13 +587,17 @@ struct WakeWordEnrollmentView: View {
             let training = settingsModel.wakeTraining
             if training.isRunning {
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: training.progress) {
-                        Text(training.message ?? "Training \(training.phrase ?? "")…")
-                            .font(.caption)
-                    }
+                    ProgressView(value: training.progress)
+                        .frame(maxWidth: .infinity)
+                    Text(training.message ?? "Training \(training.phrase ?? "")…")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Text("\(Int(training.progress * 100))% — runs at low priority in a separate process")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Cancel training") { enrollment.cancelTraining() }
                     }
@@ -610,9 +614,15 @@ struct WakeWordEnrollmentView: View {
             }
 
             if let error = enrollment.errorMessage ?? (training.state == "failed" ? training.error : nil) {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let status = enrollment.statusMessage {
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -384,7 +384,30 @@ final class VoiceSettingsModel: ObservableObject {
         return wakePhrases.first { $0.matches(saved) } ?? wakePhrases.first
     }
 
-    func setWakePhrase(_ phrase: String) { set("voice.wakePhrase", phrase) }
+    /// Recommended detection threshold for a wake phrase (`0.53` for built-in models like Hey
+    /// Jarvis; `recommendedThreshold` or `0.70` for bundled Hey Computer and custom MLX models).
+    func recommendedThreshold(forWakePhrase phrase: String) -> Double? {
+        guard let match = wakePhrases.first(where: { $0.matches(phrase) }) else { return nil }
+        return match.recommendedThreshold ?? (match.canTrain ? 0.70 : 0.53)
+    }
+
+    func setWakePhrase(_ phrase: String, then: (() -> Void)? = nil) {
+        guard canEdit, let services else { then?(); return }
+        var updated = VoiceSettingsJSON.setting(settings, "voice.wakePhrase", to: phrase)
+        if let recommended = recommendedThreshold(forWakePhrase: phrase) {
+            updated = VoiceSettingsJSON.setting(updated, "voice.wakeThreshold", to: recommended)
+        }
+        services.sendSettings(updated) { [weak self] reply in
+            guard let self else { return }
+            if reply["ok"] as? Bool == true {
+                self.lastError = nil
+                if let stored = reply["settings"] as? [String: Any] { self.settings = stored }
+            } else {
+                self.lastError = reply["error"] as? String ?? "settings set failed"
+            }
+            then?()
+        }
+    }
 
     /// Downloads a wake phrase's model (`models download id=`); progress arrives as `models` events.
     func downloadWakeModel(_ id: String) { download(id) }
@@ -655,7 +678,9 @@ struct VoiceTabView: View {
                 VoiceToggle(model: model, title: "Listen for the wake word", path: "voice.wakeWordEnabled",
                             help: "Keeps the microphone open while on.")
                 if model.bool("voice.wakeWordEnabled"), let problem = model.wakeProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 WakePhraseRows(model: model)
                 // The host stores a detection threshold (higher wakes less often); the slider shows
@@ -771,13 +796,22 @@ struct WakePhraseRows: View {
                     downloadableStatus(for: chosen)
                 }
             }
-            Text(chosen.note).font(.caption).foregroundStyle(.secondary)
+            if chosen.canTrain, model.wakeTraining.isRunning, model.wakeTraining.id == chosen.id {
+                trainingProgressRow
+            }
+            Text(chosen.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if chosen.canTrain, !chosen.model.installed, !prerequisitesReady {
                 prerequisiteHints
             }
             if model.wakeTraining.state == "failed", model.wakeTraining.id == chosen.id,
                let error = model.wakeTraining.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Button("Use my own phrase…") { showingEnrollment = true }
@@ -821,21 +855,40 @@ struct WakePhraseRows: View {
     private func trainableStatus(for chosen: VoiceSettingsModel.WakePhrase) -> some View {
         if model.wakeTraining.isRunning, model.wakeTraining.id == chosen.id {
             HStack(spacing: 8) {
-                ProgressView(value: model.wakeTraining.progress) {
-                    Text(model.wakeTraining.message ?? "Training \(Int(model.wakeTraining.progress * 100))%")
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: 200)
+                Text("Training \(Int(model.wakeTraining.progress * 100))%")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 Button("Cancel") { model.cancelWakeTraining() }
             }
         } else if chosen.model.installed {
-            HStack(spacing: 8) {
-                Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Button("Retrain") {
-                    model.trainWakePhrase(phrase: chosen.phrase, id: chosen.id,
-                                          isPreset: chosen.kind == "trainablePreset")
+            if model.wakeFeatures?.installed == false {
+                if model.wakeFeatures?.downloading == true {
+                    ProgressView(value: model.wakeFeatures?.progress ?? 0) {
+                        Text("Downloading \(Int((model.wakeFeatures?.progress ?? 0) * 100))%")
+                    }
+                    .frame(maxWidth: 200)
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Button("Download wake features (\(model.wakeFeatures?.size ?? "2.4 MB"))") {
+                            model.downloadWakeFeatures()
+                        }
+                        if let error = model.wakeFeatures?.error {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
-                .disabled(model.wakeTraining.isRunning || !prerequisitesReady)
+            } else {
+                HStack(spacing: 8) {
+                    Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Button("Retrain") {
+                        model.trainWakePhrase(phrase: chosen.phrase, id: chosen.id,
+                                              isPreset: chosen.kind == "trainablePreset")
+                    }
+                    .disabled(model.wakeTraining.isRunning || !prerequisitesReady)
+                }
             }
         } else {
             Button("Train on this Mac") {
@@ -843,6 +896,17 @@ struct WakePhraseRows: View {
                                       isPreset: chosen.kind == "trainablePreset")
             }
             .disabled(model.wakeTraining.isRunning || !prerequisitesReady)
+        }
+    }
+
+    private var trainingProgressRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: model.wakeTraining.progress)
+                .frame(maxWidth: .infinity)
+            Text(model.wakeTraining.message ?? "Training \(Int(model.wakeTraining.progress * 100))%…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -411,6 +411,29 @@ public final class VoiceHostController: VoiceHostActing {
         settings.resolvingWakePhrase(available: wakeModels.map(\.phrase))
     }
 
+    /// Recommended detection threshold for a wake word id or phrase (`0.53` for built-in models
+    /// such as Hey Jarvis; `metadata.recommendedThreshold` / `0.70` for Hey Computer and custom
+    /// MLX models).
+    func recommendedThreshold(forWakeWordID idOrPhrase: String) -> Double? {
+        let key = TriggerPhrase.normalize(idOrPhrase)
+        return wakeModels.first {
+            $0.id == idOrPhrase || $0.matches(phrase: idOrPhrase) || TriggerPhrase.normalize($0.id) == key
+        }?.recommendedThreshold
+    }
+
+    /// Auto-applies the newly selected wake phrase's recommended threshold when the phrase changed
+    /// and the caller did not explicitly override `voice.wakeThreshold` in the same update.
+    func applyingRecommendedThreshold(to next: VoiceHostSettings, from previous: VoiceHostSettings) -> VoiceHostSettings {
+        let previousKey = TriggerPhrase.normalize(previous.voice.wakePhrase)
+        let nextKey = TriggerPhrase.normalize(next.voice.wakePhrase)
+        guard nextKey != previousKey else { return next }
+        guard abs(next.voice.wakeThreshold - previous.voice.wakeThreshold) < 1e-9 else { return next }
+        guard let recommended = recommendedThreshold(forWakeWordID: next.voice.wakePhrase) else { return next }
+        var adjusted = next
+        adjusted.voice.wakeThreshold = recommended
+        return adjusted
+    }
+
     /// Replaces the wake phrase catalog (after custom training, enrolment changes, or deletion).
     /// When `reloadActive` is true, restarts an active listener so retrained weights load at once.
     func updateWakeModels(_ models: [WakePhraseModel], reloadActive: Bool = false) {
