@@ -6,6 +6,22 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Revamped Settings window with sidebar navigation and cross-app search.** The crowded top tab bar
+  is replaced by a sidebar listing General, Shortcuts, Search, Loadouts, Voice, Brain, Apps, and
+  each discovered MacHUD app.
+- Type in the search field at the top of the sidebar to search every setting and command across
+  MacHUD and every discovered app without launching stopped apps; selecting a hit jumps straight to
+  that page and highlights the matching setting.
+- Each app's settings page now shows its declared commands and default shortcuts above its settings,
+  with links straight to the unified Shortcuts page.
+
+### Added
+- A unified **Shortcuts** page grouping MacHUD's hotkeys and every discovered app's commands with
+  filtering, a key recorder, clash warnings, reset-to-default, and disable controls.
+- A dedicated **Search** settings page showing the search bar's activation shortcut, built-in
+  sources, app search providers, and apps offering commands in search.
+
 ## [0.6.2] - 2026-12-09
 
 ### Added

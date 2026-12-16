@@ -88,7 +88,7 @@ final class LoadoutsTabModel: ObservableObject {
         guard heldBack > 0 else { return nil }
         let one = heldBack == 1
         return "\(heldBack) multi-desktop loadout\(one ? "" : "s") hidden. \(one ? "It is" : "They are") experimental: "
-            + "turn on \(ExperimentalLoadouts.settingTitle) under Experimental on the MacHUD tab to see \(one ? "it" : "them")."
+            + "turn on \(ExperimentalLoadouts.settingTitle) under Experimental in General to see \(one ? "it" : "them")."
     }
 
     /// Re-read the loadouts and displays, keeping the selection (by name) when it still exists.

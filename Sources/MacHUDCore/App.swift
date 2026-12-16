@@ -84,6 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         feed = FeedBroker(externals: externals)
         feed.registerControl(control)
         machud = MacHUDServices(externals: externals, host: hudHost)
+        machud.configureSettingsPages(
+            config: { [weak store] in store?.config ?? .defaults },
+            saveConfig: { [weak store] in store?.save($0) }
+        )
         machud.registerControl(control)
         installCatalog()
         installVoice()

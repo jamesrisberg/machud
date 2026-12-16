@@ -43,14 +43,37 @@ final class MacHUDServices: NSObject {
                                       socketPath: app.socketPath,
                                       bundleSchema: HUDSettingsSchema.load(manifest: app.manifest, bundleURL: app.bundleURL),
                                       isRunning: externals.supervisor.record(app.id)?.health == .running,
-                                      canLaunch: true))
+                                      canLaunch: true,
+                                      bundleURL: app.bundleURL,
+                                      commands: app.manifest.usableCommands,
+                                      searchSpec: app.manifest.search))
         }
         return out
     }
 
+    /// Wires the Shortcuts and Search settings pages against `config` (Phase 1 static data source;
+    /// Phase 2 swaps `settingsWindow.model.shortcuts?.dataSource` to the live `ShortcutRegistry`).
+    func configureSettingsPages(config: @escaping () -> Config, saveConfig: ((Config) -> Void)? = nil) {
+        let dataSource = StaticShortcutsDataSource(
+            config: config,
+            sources: { [weak self] in self?.settingsSources() ?? [] },
+            saveConfig: saveConfig
+        )
+        let shortcuts = ShortcutsTabModel(dataSource: dataSource)
+        shortcuts.reload()
+        settingsWindow.model.shortcuts = shortcuts
+
+        let searchTab = SearchTabModel(
+            config: config,
+            sources: { [weak self] in self?.settingsSources() ?? [] }
+        )
+        searchTab.reload()
+        settingsWindow.model.searchTab = searchTab
+    }
+
     // MARK: - Control
 
-    /// `settings-window show|hide|toggle|state [tab=<id, name, voice, brain or apps>] [activate=0]`. `show`
+    /// `settings-window show|hide|toggle|state [tab=<id, name, general, shortcuts, search, loadouts, voice, brain or apps>] [activate=0]`. `show`
     /// answers once every tab has loaded, with what each tab shows.
     func registerControl(_ control: HUDSocketServer) {
         control.register("settings-window") { [weak self] args, done in
