@@ -478,7 +478,7 @@ final class LoadoutMenu {
     /// actually changed, and never while the key is down or the wheel is showing
     /// (`defersRegistration`): then it waits until the wheel goes away or the key is up again.
     func registerHotkeys() {
-        let menuKey = Env.noHotkeys ? nil : store.hotkeys.loadoutMenu
+        let menuKey = Env.noHotkeys ? nil : store.hotkeys.effectiveLoadoutMenu
         let perLoadout = Env.noHotkeys ? [:] : Self.loadoutHotkeys(in: store.config)
         if let registered, registered.menu == menuKey, registered.loadouts == perLoadout { return }
         if Self.defersRegistration(wheelShowing: radial.isVisible, key: summon.phase) {
@@ -517,7 +517,9 @@ final class LoadoutMenu {
     /// The hotkeys of the loadouts offered (`ExperimentalLoadouts.offered`), by loadout name: a
     /// hidden loadout's hotkey is free until multi-desktop loadouts are turned on.
     nonisolated static func loadoutHotkeys(in config: Config) -> [String: HotKey] {
-        ExperimentalLoadouts.offered(in: config).reduce(into: [:]) { out, l in if let hk = l.hotkey { out[l.name] = hk } }
+        ExperimentalLoadouts.offered(in: config).reduce(into: [:]) { out, l in
+            if let hk = l.hotkey, !hk.isNone { out[l.name] = hk }
+        }
     }
 
     // MARK: Status menu

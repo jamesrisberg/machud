@@ -38,6 +38,7 @@ final class MCPServerTests: XCTestCase {
         return output.response(id: id) ?? [:]
     }
 
+    @discardableResult
     private func call(_ tool: String, _ arguments: [String: Any] = [:], file: StaticString = #filePath,
                       line: UInt = #line) -> [String: Any] {
         let reply = request("tools/call", ["name": tool, "arguments": arguments], file: file, line: line)
@@ -174,7 +175,8 @@ final class MCPServerTests: XCTestCase {
     func testPanelTools() {
         loadApps()
         call("show_panel", ["app": "Scratch"])
-        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.scratch/pad"])
+        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.scratch/pad", "reason": "hover"],
+                       "showing a panel from MCP must not steal keyboard focus")
         call("hide_panel", ["app": "xyz.example.sessions", "panel": "dashboard"])
         XCTAssertEqual(fake.requests("dismiss").last, ["id": "xyz.example.sessions/dashboard"])
 
@@ -185,6 +187,8 @@ final class MCPServerTests: XCTestCase {
         let summonsBefore = fake.requests("summon").count
         call("toggle_panel", ["app": "xyz.machud.scratch"])
         XCTAssertEqual(fake.requests("summon").count, summonsBefore + 1)
+        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.scratch/pad", "reason": "hover"],
+                       "toggle_panel showing a panel sends reason=hover")
 
         let missing = call("show_panel", ["app": "Scratch", "panel": "nope"])
         XCTAssertEqual(missing["isError"] as? Bool, true)
@@ -227,7 +231,228 @@ final class MCPServerTests: XCTestCase {
         fake.setApps([FakeMacHUD.pad, FakeMacHUD.dashboard, FakeMacHUD.stash])
         let shown = call("show_panel", ["app": "Stash"])
         XCTAssertEqual(shown["isError"] as? Bool, false, text(shown))
-        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.stash/history"])
+        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.stash/history", "reason": "hover"])
+    }
+
+    // MARK: - Contract 0.6 commands
+
+    func testListAppActionsReturnsContract06CommandsAndFiltersUnsafeOnes() throws {
+        fake.setApps([FakeMacHUD.pad, FakeMacHUD.tally])
+        loadApps()
+
+        // Legacy app without commands preserves legacy verb listing and omits `commands`.
+        let legacy = try XCTUnwrap(call("list_app_actions", ["app": "Scratch"])["structuredContent"] as? [String: Any])
+        XCTAssertNil(legacy["commands"])
+        XCTAssertEqual(legacy["actions"] as? [String], ["append", "new", "clear"])
+
+        // Contract 0.6 app lists usableCommands with agents: true, marks hold not runnable,
+        // excludes agents: false and unusable commands, and hides blocked/hold-only verbs.
+        let listed = try XCTUnwrap(call("list_app_actions", ["app": "TallyHUD"])["structuredContent"] as? [String: Any])
+        let commands = try XCTUnwrap(listed["commands"] as? [[String: Any]])
+        XCTAssertEqual(commands.compactMap { $0["id"] as? String }, ["toggle", "say", "reset", "quick-wheel"])
+
+        let toggle = commands[0]
+        XCTAssertEqual(toggle["title"] as? String, "Show TallyHUD")
+        XCTAssertEqual(toggle["help"] as? String, "Opens the counter panel.")
+        XCTAssertEqual(toggle["confirm"] as? Bool, false)
+        XCTAssertEqual(toggle["trigger"] as? String, "press")
+        XCTAssertEqual(toggle["palette"] as? Bool, true)
+        XCTAssertEqual(toggle["runnable"] as? Bool, true)
+        XCTAssertNil(toggle["input"])
+
+        let say = commands[1]
+        XCTAssertEqual(say["title"] as? String, "Say something")
+        XCTAssertEqual(say["input"] as? [String: String], ["arg": "text", "placeholder": "What to say"])
+        XCTAssertEqual(say["runnable"] as? Bool, true)
+
+        let reset = commands[2]
+        XCTAssertEqual(reset["help"] as? String, "Sets the count back to zero.")
+        XCTAssertEqual(reset["confirm"] as? Bool, true)
+        XCTAssertEqual(reset["runnable"] as? Bool, true)
+
+        let wheel = commands[3]
+        XCTAssertEqual(wheel["trigger"] as? String, "hold")
+        XCTAssertEqual(wheel["palette"] as? Bool, false)
+        XCTAssertEqual(wheel["runnable"] as? Bool, false)
+        XCTAssertNotNil(wheel["notRunnableReason"] as? String)
+
+        // Blocked (`exec`) and hold-only (`wheel`) verbs do not appear in actions or panel actions.
+        XCTAssertEqual(listed["actions"] as? [String], ["bump", "say", "reset"])
+        XCTAssertEqual((listed["panels"] as? [[String: Any]])?.first?["actions"] as? [String], ["bump", "say", "reset"])
+
+        // tools/list description advertises runnable commands and extra unblocked actions, never agents: false or hold.
+        let toolList = try XCTUnwrap((request("tools/list")["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let appAction = try XCTUnwrap(toolList.first { $0["name"] as? String == "app_action" })
+        let desc = appAction["description"] as? String ?? ""
+        XCTAssertTrue(desc.contains("TallyHUD (xyz.machud.tallyhud): toggle, say, reset, bump"), desc)
+        XCTAssertFalse(desc.contains("run-shell"), desc)
+        XCTAssertFalse(desc.contains("exec"), desc)
+        XCTAssertFalse(desc.contains("quick-wheel"), desc)
+        XCTAssertFalse(desc.contains("wheel"), desc)
+
+        // machud_status also carries the filtered commands and actions.
+        let status = try XCTUnwrap(call("machud_status")["structuredContent"] as? [String: Any])
+        let statusApps = try XCTUnwrap(status["apps"] as? [[String: Any]])
+        let tallyStatus = try XCTUnwrap(statusApps.first { $0["app"] as? String == "xyz.machud.tallyhud" })
+        XCTAssertEqual((tallyStatus["commands"] as? [[String: Any]])?.compactMap { $0["id"] as? String },
+                       ["toggle", "say", "reset", "quick-wheel"])
+        XCTAssertEqual(tallyStatus["actions"] as? [String], ["bump", "say", "reset"])
+    }
+
+    func testAppActionRoutesCommandIDsAndPanelCommandsWithoutStealingFocus() throws {
+        fake.setApps([FakeMacHUD.tally])
+        fake.replies["apps"] = { args in
+            args["action"] == "perform" ? ["ok": true, "app": args["app"] ?? "", "verb": args["verb"] ?? ""]
+                : ["ok": true, "apps": [FakeMacHUD.tally]]
+        }
+        loadApps()
+
+        // Action command with fixed args + input arg.
+        let said = call("app_action", ["app": "TallyHUD", "verb": "say", "args": ["text": "hello"]])
+        XCTAssertEqual(said["isError"] as? Bool, false, text(said))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.tallyhud", "verb": "say", "prefix": "Note", "text": "hello",
+        ])
+
+        // Input is optional when omitted; fixed args still go out.
+        let saidEmpty = call("app_action", ["app": "TallyHUD", "verb": "say"])
+        XCTAssertEqual(saidEmpty["isError"] as? Bool, false, text(saidEmpty))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.tallyhud", "verb": "say", "prefix": "Note",
+        ])
+
+        // Extra / overriding args on a command id are refused.
+        let performsBefore = fake.requests("apps").filter { $0["action"] == "perform" }.count
+        let badArg = call("app_action", ["app": "TallyHUD", "verb": "say", "args": ["prefix": "spoof"]])
+        XCTAssertEqual(badArg["isError"] as? Bool, true)
+        XCTAssertTrue(text(badArg).contains("only accepts the argument text"), text(badArg))
+        XCTAssertEqual(fake.requests("apps").filter { $0["action"] == "perform" }.count, performsBefore)
+
+        // Panel command routes via HUDCommand.request(origin: .palette) -> summon with reason=hover.
+        let shown = call("app_action", ["app": "TallyHUD", "verb": "toggle"])
+        XCTAssertEqual(shown["isError"] as? Bool, false, text(shown))
+        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.tallyhud/main", "reason": "hover"])
+
+        // Panel command rejects unexpected args.
+        let badPanelArg = call("app_action", ["app": "TallyHUD", "verb": "toggle", "args": ["x": "1"]])
+        XCTAssertEqual(badPanelArg["isError"] as? Bool, true)
+
+        // Hold command refused by command id and by bare verb.
+        let holdByID = call("app_action", ["app": "TallyHUD", "verb": "quick-wheel"])
+        XCTAssertEqual(holdByID["isError"] as? Bool, true)
+        XCTAssertTrue(text(holdByID).contains("hold"), text(holdByID))
+        let holdByVerb = call("app_action", ["app": "TallyHUD", "verb": "wheel"])
+        XCTAssertEqual(holdByVerb["isError"] as? Bool, true)
+        XCTAssertTrue(text(holdByVerb).contains("hold"), text(holdByVerb))
+
+        // Bare action verb not covered by a command still works.
+        let bumped = call("app_action", ["app": "TallyHUD", "verb": "bump", "args": ["by": 2]])
+        XCTAssertEqual(bumped["isError"] as? Bool, false, text(bumped))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.tallyhud", "verb": "bump", "by": "2",
+        ])
+    }
+
+    func testAppActionRefusesAgentsFalseByCommandIDAndBareVerb() {
+        fake.setApps([FakeMacHUD.tally, FakeMacHUD.servers])
+        fake.replies["apps"] = { args in
+            args["action"] == "perform" ? ["ok": true] : ["ok": true, "apps": [FakeMacHUD.tally, FakeMacHUD.servers]]
+        }
+        loadApps()
+        let performsBefore = fake.requests("apps").filter { $0["action"] == "perform" }.count
+        let summonsBefore = fake.requests("summon").count
+
+        // By command id (action command).
+        let byID = call("app_action", ["app": "TallyHUD", "verb": "run-shell", "args": ["text": "ls"]])
+        XCTAssertEqual(byID["isError"] as? Bool, true)
+        XCTAssertTrue(text(byID).contains("not available to agents"), text(byID))
+
+        // By backing bare verb (cannot bypass agents: false).
+        let byVerb = call("app_action", ["app": "TallyHUD", "verb": "exec", "args": ["text": "ls"]])
+        XCTAssertEqual(byVerb["isError"] as? Bool, true)
+        XCTAssertTrue(text(byVerb).contains("not available to agents"), text(byVerb))
+
+        // By command id (panel command with agents: false).
+        let panelByID = call("app_action", ["app": "serversHUD", "verb": "hidden-panel"])
+        XCTAssertEqual(panelByID["isError"] as? Bool, true)
+        XCTAssertTrue(text(panelByID).contains("not available to agents"), text(panelByID))
+
+        // Unusable command with agents: false still blocks its command id and backing bare verb.
+        let unusableByID = call("app_action", ["app": "serversHUD", "verb": "bad-danger", "confirmed": true])
+        XCTAssertEqual(unusableByID["isError"] as? Bool, true)
+        XCTAssertTrue(text(unusableByID).contains("not available to agents"), text(unusableByID))
+        let unusableByVerb = call("app_action", ["app": "serversHUD", "verb": "danger", "confirmed": true])
+        XCTAssertEqual(unusableByVerb["isError"] as? Bool, true)
+        XCTAssertTrue(text(unusableByVerb).contains("not available to agents"), text(unusableByVerb))
+
+        // Unknown action error never leaks agents: false commands or verbs.
+        let unknown = call("app_action", ["app": "TallyHUD", "verb": "nope"])
+        XCTAssertEqual(unknown["isError"] as? Bool, true)
+        XCTAssertFalse(text(unknown).contains("run-shell"), text(unknown))
+        XCTAssertFalse(text(unknown).contains("exec"), text(unknown))
+
+        XCTAssertEqual(fake.requests("apps").filter { $0["action"] == "perform" }.count, performsBefore,
+                       "no agents: false command or backing verb reaches MacHUD")
+        XCTAssertEqual(fake.requests("summon").count, summonsBefore)
+    }
+
+    func testAppActionEnforcesConfirmByCommandIDAndBareVerb() {
+        fake.setApps([FakeMacHUD.tally, FakeMacHUD.servers])
+        fake.replies["apps"] = { args in
+            args["action"] == "perform" ? ["ok": true] : ["ok": true, "apps": [FakeMacHUD.tally, FakeMacHUD.servers]]
+        }
+        loadApps()
+        let performsBefore = fake.requests("apps").filter { $0["action"] == "perform" }.count
+
+        // Confirm command refused without confirmed, and with confirmed: false.
+        let unconfirmed = call("app_action", ["app": "TallyHUD", "verb": "reset"])
+        XCTAssertEqual(unconfirmed["isError"] as? Bool, true)
+        XCTAssertTrue(text(unconfirmed).contains("confirmed"), text(unconfirmed))
+        let explicitlyFalse = call("app_action", ["app": "TallyHUD", "verb": "reset", "confirmed": false])
+        XCTAssertEqual(explicitlyFalse["isError"] as? Bool, true)
+        XCTAssertEqual(fake.requests("apps").filter { $0["action"] == "perform" }.count, performsBefore)
+
+        // Succeeds with confirmed: true and sends fixed args from HUDCommand.request.
+        let confirmedReset = call("app_action", ["app": "TallyHUD", "verb": "reset", "confirmed": true])
+        XCTAssertEqual(confirmedReset["isError"] as? Bool, false, text(confirmedReset))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.tallyhud", "verb": "reset", "to": "0",
+        ])
+
+        // Bare verb backing a confirm: true command cannot bypass confirmation.
+        let performsAfterReset = fake.requests("apps").filter { $0["action"] == "perform" }.count
+        let bareKill = call("app_action", ["app": "serversHUD", "verb": "kill", "args": ["all": "1"]])
+        XCTAssertEqual(bareKill["isError"] as? Bool, true)
+        XCTAssertTrue(text(bareKill).contains("confirmed"), text(bareKill))
+        XCTAssertEqual(fake.requests("apps").filter { $0["action"] == "perform" }.count, performsAfterReset)
+
+        // Bare verb succeeds once confirmed: true is given.
+        let confirmedBareKill = call("app_action", ["app": "serversHUD", "verb": "kill",
+                                                    "args": ["all": "1"], "confirmed": true])
+        XCTAssertEqual(confirmedBareKill["isError"] as? Bool, false, text(confirmedBareKill))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.servershud", "verb": "kill", "all": "1",
+        ])
+
+        // A sibling safe command id (`kill-one`) runs without confirmation and cannot be given `all: 1`.
+        let safeCommand = call("app_action", ["app": "serversHUD", "verb": "kill-one"])
+        XCTAssertEqual(safeCommand["isError"] as? Bool, false, text(safeCommand))
+        XCTAssertEqual(fake.requests("apps").last, [
+            "action": "perform", "app": "xyz.machud.servershud", "verb": "kill", "id": "1",
+        ])
+        let smuggledArg = call("app_action", ["app": "serversHUD", "verb": "kill-one", "args": ["all": "1"]])
+        XCTAssertEqual(smuggledArg["isError"] as? Bool, true)
+
+        // Confirm panel command requires confirmed: true, then sends summon with reason=hover.
+        let summonsBefore = fake.requests("summon").count
+        let unconfirmedPanel = call("app_action", ["app": "serversHUD", "verb": "confirm-show"])
+        XCTAssertEqual(unconfirmedPanel["isError"] as? Bool, true)
+        XCTAssertTrue(text(unconfirmedPanel).contains("confirmed"), text(unconfirmedPanel))
+        XCTAssertEqual(fake.requests("summon").count, summonsBefore)
+
+        let confirmedPanel = call("app_action", ["app": "serversHUD", "verb": "confirm-show", "confirmed": true])
+        XCTAssertEqual(confirmedPanel["isError"] as? Bool, false, text(confirmedPanel))
+        XCTAssertEqual(fake.requests("summon").last, ["id": "xyz.machud.servershud/main", "reason": "hover"])
     }
 
     func testWidgetTools() {

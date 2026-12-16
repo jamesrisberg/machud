@@ -80,8 +80,11 @@ public final class MacHUDTools: @unchecked Sendable {
         let appList = apps.isEmpty
             ? "No HUD apps are discovered right now (call machud_status)."
             : "Apps: " + apps.map { "\($0.name) (\($0.id))" }.joined(separator: ", ") + "."
-        let actionList = apps.filter { !$0.actions.isEmpty }
-            .map { "\($0.name) (\($0.id)): \($0.actions.joined(separator: ", "))" }
+        let actionList = apps.compactMap { app -> String? in
+            let ids = app.advertisedIdentifiers
+            guard !ids.isEmpty else { return nil }
+            return "\(app.name) (\(app.id)): \(ids.joined(separator: ", "))"
+        }
         let actionsText = actionList.isEmpty ? "No app declares actions right now." : "Declared actions: "
             + actionList.joined(separator: "; ") + "."
 
@@ -132,28 +135,31 @@ public final class MacHUDTools: @unchecked Sendable {
                              "description": "none: windows only (default); include: windows and the HUD; only: just the HUD."],
                  ], required: ["name"], destructive: true),
             tool("show_panel",
-                 "Show an app's panel where the user last had it (launching the app if needed). " + panelAppList,
+                 "Show an app's panel where the user last had it without taking keyboard focus (launching the app if needed). " + panelAppList,
                  properties: ["app": appProperty("The app"), "panel": panelProperty], required: ["app"], idempotent: true),
             tool("hide_panel",
                  "Hide an app's panel, remembering where it was. An app that is not running is left alone. " + panelAppList,
                  properties: ["app": appProperty("The app"), "panel": panelProperty], required: ["app"], idempotent: true),
             tool("toggle_panel",
-                 "Show an app's panel if it is hidden, hide it if it shows. " + panelAppList,
+                 "Show an app's panel if it is hidden (without taking keyboard focus), hide it if it shows. " + panelAppList,
                  properties: ["app": appProperty("The app"), "panel": panelProperty], required: ["app"]),
             tool("list_app_actions",
-                 "List an app's panels, capabilities and the action verbs its manifest declares (for app_action), "
-                 + "and whether it runs. " + appList,
+                 "List an app's panels, capabilities, commands (id, title, help, input, confirm, trigger, palette, "
+                 + "runnable) and action verbs its manifest declares (for app_action), and whether it runs. " + appList,
                  properties: ["app": appProperty("The app")], required: ["app"], readOnly: true),
             tool("app_action",
-                 "Run one of an app's own action verbs (launching the app if needed). Arguments are verb-specific "
-                 + "key/value pairs; the app's error names what a verb needs. " + actionsText,
+                 "Run one of an app's commands (by command id) or action verbs (launching the app if needed). "
+                 + "Commands marked confirm: true (and bare verbs that back them) require confirmed: true after asking the user. "
+                 + "Hold commands and commands with agents: false cannot be run over MCP. "
+                 + "Arguments are key/value pairs (for a command with input, pass its input.arg key in args). " + actionsText,
                  properties: [
                      "app": appProperty("The app"),
-                     "verb": ["type": "string", "description": "An action verb the app declares (list_app_actions)."],
+                     "verb": ["type": "string", "description": "A command id or action verb the app declares (list_app_actions)."],
                      // One `type` per schema: some clients (Codex) convert tool schemas into a
                      // subset of JSON Schema without type unions. Numbers and booleans still work.
-                     "args": ["type": "object", "description": "The verb's arguments as key/value string pairs.",
+                     "args": ["type": "object", "description": "Arguments as key/value string pairs (for a command with input, pass its input.arg key here).",
                               "additionalProperties": ["type": "string"]],
+                     "confirmed": ["type": "boolean", "description": "Set to true to run a destructive command marked confirm: true (or a bare verb backing one). Ask the user first. Default false."],
                  ], required: ["app", "verb"]),
             tool("tool_dock",
                  "The MacHUD tool dock (a strip of the HUD apps' buttons): read its state, show or hide it, or move it.",
@@ -412,7 +418,13 @@ public final class MacHUDTools: @unchecked Sendable {
             let visible = panels.first { $0["id"] as? String == id }?["visible"] as? Bool ?? false
             summon = !visible
         }
-        return try machud(summon! ? "summon" : "dismiss", ["id": id])
+        return try summon! ? summonPanel(id) : machud("dismiss", ["id": id])
+    }
+
+    /// Shows a panel without taking keyboard focus (`reason=hover` suppresses activation in
+    /// `HUDPanelWindow.activateOnShow`).
+    private func summonPanel(_ id: String) throws -> ToolResult {
+        try machud("summon", ["id": id, "reason": HUDPanelTransition.Reason.hover.rawValue])
     }
 
     private func listActions(_ args: Arguments) throws -> ToolResult {
@@ -424,14 +436,38 @@ public final class MacHUDTools: @unchecked Sendable {
         var d: [String: Any] = [
             "app": app.id, "name": app.name, "health": app.health, "running": app.running,
             "outdated": app.outdated != nil, "olderContract": app.olderContract,
-            "actions": app.actions,
+            "actions": app.agentActions,
             "panels": app.dockPanels.map { panel -> [String: Any] in
                 ["id": panel.id, "title": panel.title, "kind": panel.kind.rawValue,
-                 "capabilities": panel.capabilities, "actions": DiscoveredApp.actions(of: panel)]
+                 "capabilities": panel.capabilities, "actions": app.agentActions(of: panel)]
             },
         ]
+        if !app.commands.isEmpty {
+            d["commands"] = app.agentCommands.map(Self.describeCommand)
+        }
         if !app.widgetTypes.isEmpty { d["widgets"] = app.widgetTypes.map(\.id) }
         if let reason = app.outdated { d["outdatedReason"] = reason }
+        return d
+    }
+
+    static func describeCommand(_ command: HUDCommand) -> [String: Any] {
+        var d: [String: Any] = [
+            "id": command.id,
+            "title": command.title,
+            "confirm": command.confirm,
+            "trigger": command.trigger.rawValue,
+            "palette": command.palette,
+            "runnable": command.trigger != .hold,
+        ]
+        if let help = command.help { d["help"] = help }
+        if let input = command.input {
+            var i: [String: Any] = ["arg": input.arg]
+            if let placeholder = input.placeholder { i["placeholder"] = placeholder }
+            d["input"] = i
+        }
+        if command.trigger == .hold {
+            d["notRunnableReason"] = "Hold commands require key press and release and cannot be run over MCP."
+        }
         return d
     }
 
@@ -441,18 +477,102 @@ public final class MacHUDTools: @unchecked Sendable {
     private func appAction(_ args: Arguments) throws -> ToolResult {
         let app = try app(args)
         let verb = try args.required("verb")
-        guard app.actions.contains(verb) else {
-            let declared = app.actions.isEmpty ? "it declares none" : "it declares \(app.actions.joined(separator: ", "))"
+        let confirmed = try args.bool("confirmed") ?? false
+        let rawArgs = try args.object("args")
+
+        if let command = app.commands.first(where: { $0.id == verb }) {
+            return try runCommand(command, on: app, rawArgs: rawArgs, confirmed: confirmed)
+        }
+        if let unusable = app.allCommands.first(where: { $0.id == verb && !$0.agents }) {
+            throw InvalidArgument("\(app.name) command \(unusable.id) is not available to agents")
+        }
+
+        if app.blockedActionVerbs.contains(verb) {
+            throw InvalidArgument("\(app.name) action \(verb) is not available to agents")
+        }
+        if app.holdOnlyActionVerbs.contains(verb) {
+            throw InvalidArgument("\(app.name) action \(verb) is a hold command (requires key press and release) and cannot be run over MCP")
+        }
+        guard app.agentActions.contains(verb) else {
+            let available = app.advertisedIdentifiers
+            let declared = available.isEmpty ? "it declares none" : "it declares \(available.joined(separator: ", "))"
             throw InvalidArgument("\(app.name) has no action \(verb); \(declared)")
         }
+        if app.confirmActionVerbs.contains(verb), !confirmed {
+            let backing = app.allCommands.first { $0.action == verb && $0.confirm }
+            let detail = backing.map { "command \($0.id) (\($0.title))" } ?? "a destructive command"
+            throw InvalidArgument("\(app.name) action \(verb) backs \(detail) and requires confirmation; ask the user and re-run with confirmed: true")
+        }
         var a = ["action": "perform", "app": app.id, "verb": verb]
-        for (key, value) in try args.object("args") {
+        for (key, value) in rawArgs {
             guard !Self.reservedActionKeys.contains(key) else {
                 throw InvalidArgument("args may not use the key \(key) (MacHUD's own)")
             }
             a[key] = Arguments.stringify(value)
         }
         return try machud("apps", a)
+    }
+
+    private func runCommand(_ command: HUDCommand, on app: DiscoveredApp,
+                            rawArgs: [String: Any], confirmed: Bool) throws -> ToolResult {
+        guard command.agents else {
+            throw InvalidArgument("\(app.name) command \(command.id) is not available to agents")
+        }
+        guard command.trigger != .hold else {
+            throw InvalidArgument("\(app.name) command \(command.id) is a hold command (requires key press and release) and cannot be run over MCP")
+        }
+        if command.confirm, !confirmed {
+            throw InvalidArgument("\(app.name) command \(command.id) (\(command.title)) requires confirmation; ask the user and re-run with confirmed: true")
+        }
+
+        let inputValue: String?
+        if let input = command.input {
+            let unknown = rawArgs.keys.filter { $0 != input.arg }.sorted()
+            guard unknown.isEmpty else {
+                throw InvalidArgument("\(app.name) command \(command.id) only accepts the argument \(input.arg)")
+            }
+            if let value = rawArgs[input.arg], !(value is NSNull) {
+                inputValue = Arguments.stringify(value)
+            } else {
+                inputValue = nil
+            }
+        } else {
+            guard rawArgs.isEmpty else {
+                throw InvalidArgument("\(app.name) command \(command.id) takes no arguments")
+            }
+            inputValue = nil
+        }
+
+        let request: HUDCommand.Request
+        do {
+            request = try command.request(origin: .palette, input: inputValue)
+        } catch {
+            throw InvalidArgument("\(error)")
+        }
+
+        switch request.verb {
+        case "panel":
+            guard let panel = request.args["id"], !panel.isEmpty else {
+                throw InvalidArgument("\(app.name) command \(command.id) has no panel id")
+            }
+            // `HUDCommand.request(origin: .palette)` sets `reason=summon` for the interactive
+            // search bar; MCP overrides to `reason=hover` so showing a panel never takes focus.
+            return try summonPanel("\(app.id)/\(panel)")
+        case "action":
+            guard let actionVerb = request.args["name"], !actionVerb.isEmpty else {
+                throw InvalidArgument("\(app.name) command \(command.id) has no action verb")
+            }
+            var a = ["action": "perform", "app": app.id, "verb": actionVerb]
+            for (key, value) in request.args where key != "name" {
+                guard !Self.reservedActionKeys.contains(key) else {
+                    throw InvalidArgument("args may not use the key \(key) (MacHUD's own)")
+                }
+                a[key] = value
+            }
+            return try machud("apps", a)
+        default:
+            throw InvalidArgument("unsupported command request verb \(request.verb)")
+        }
     }
 
     private func addWidget(_ args: Arguments) throws -> ToolResult {
@@ -563,7 +683,7 @@ public final class MacHUDTools: @unchecked Sendable {
             d["panels"] = app.dockPanels.map { panel -> [String: Any] in
                 ["id": panel.id, "title": panel.title, "kind": panel.kind.rawValue,
                  "visible": panelStates["\(app.id)/\(panel.id)"] ?? false,
-                 "capabilities": panel.capabilities, "actions": DiscoveredApp.actions(of: panel)]
+                 "capabilities": panel.capabilities, "actions": app.agentActions(of: panel)]
             }
             return d
         }

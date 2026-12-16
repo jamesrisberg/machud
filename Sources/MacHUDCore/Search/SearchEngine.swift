@@ -1,42 +1,49 @@
 import Foundation
 
-/// The bar's sources behind one interface: apps and loadouts answer at once, snippets (Stash)
-/// and files (Spotlight) a moment later.
+/// The bar's sources behind one interface: apps, commands and loadouts answer at once, running
+/// apps' `search` results join progressively as each answers, and Spotlight's files once typing
+/// pauses.
 @MainActor
 final class SearchEngine {
     let apps: AppSource
     private let counts: () -> [String: Int]
     private let loadouts: () -> [String]
-    let snippets: SnippetSource?
+    private let commands: () -> [CommandEntry]
+    let appSearch: AppSearchSource?
     let files: FileSearching?
 
-    static let snippetLimit = 8
+    /// Rows requested per app from `search`.
+    static let appSearchLimit = 8
     /// Files asked of Spotlight; the best `SearchRanking.maxFiles` by name are shown.
     static let fileLimit = 20
     /// One letter would match most of the disk.
     static let minFileQuery = 2
 
     init(apps: AppSource, counts: @escaping () -> [String: Int], loadouts: @escaping () -> [String],
-         snippets: SnippetSource?, files: FileSearching?) {
+         commands: @escaping () -> [CommandEntry] = { [] }, appSearch: AppSearchSource? = nil,
+         files: FileSearching? = nil) {
         self.apps = apps
         self.counts = counts
         self.loadouts = loadouts
-        self.snippets = snippets
+        self.commands = commands
+        self.appSearch = appSearch
         self.files = files
     }
 
     static func isEmpty(_ query: String) -> Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// Apps and loadouts matching `query`, scored.
+    /// Apps, commands and loadouts matching `query`, scored.
     func immediate(_ query: String) -> [SearchResult] {
         guard !Self.isEmpty(query) else { return [] }
-        return SearchRanking.apps(apps.apps, query: query, counts: counts()) + SearchRanking.loadouts(loadouts(), query: query)
+        return SearchRanking.apps(apps.apps, query: query, counts: counts())
+            + SearchRanking.commands(commands(), query: query)
+            + SearchRanking.loadouts(loadouts(), query: query)
     }
 
-    /// Stash's snippets for `query`; none without Stash.
-    func listSnippets(_ query: String, done: @escaping ([SnippetHit]) -> Void) {
-        guard let snippets, !Self.isEmpty(query) else { done([]); return }
-        snippets.list(query: query, limit: Self.snippetLimit, completion: done)
+    /// Queries every running app declaring `search`; delivers each app's rows as it answers.
+    func searchApps(_ query: String, onAppResults: @escaping (String, [AppSearchHit]) -> Void) {
+        guard let appSearch, !Self.isEmpty(query) else { return }
+        appSearch.search(query: query, limit: Self.appSearchLimit, onAppResults: onAppResults)
     }
 
     /// Spotlight's files for `query`; nil (and no call back) when the query is too short.
@@ -50,21 +57,25 @@ final class SearchEngine {
     func collect(_ query: String, files includeFiles: Bool = true, timeout: TimeInterval,
                  done: @escaping ([SearchResult]) -> Void) {
         let ranked = immediate(query)
-        var snippetHits: [SnippetHit]?
+        let expectedApps = Self.isEmpty(query) ? [] : (appSearch?.providerIDs ?? [])
+        var remainingApps = Set(expectedApps)
+        var appHits: [String: [AppSearchHit]] = [:]
         var fileHits: [FileHit]?
         var fileTask: SearchCancellable?
         var finished = false
         var timer: Timer?
+
         func finish() {
             guard !finished else { return }
             finished = true
             timer?.invalidate()
             fileTask?.cancel()
-            done(SearchRanking.merge(ranked + SearchRanking.snippets(snippetHits ?? [], query: query),
+            let orderedAppHits = expectedApps.flatMap { appHits[$0] ?? [] }
+            done(SearchRanking.merge(ranked + SearchRanking.appResults(orderedAppHits),
                                      files: SearchRanking.files(fileHits ?? [], query: query)))
         }
         func check() {
-            if snippetHits != nil && (fileHits != nil || fileTask == nil) { finish() }
+            if remainingApps.isEmpty && (fileHits != nil || fileTask == nil) { finish() }
         }
         if includeFiles {
             fileTask = searchFiles(query) { hits in
@@ -73,10 +84,14 @@ final class SearchEngine {
                 check()
             }
         }
-        listSnippets(query) { hits in
-            snippetHits = hits
-            check()
+        if !expectedApps.isEmpty {
+            searchApps(query) { appID, hits in
+                appHits[appID] = hits
+                remainingApps.remove(appID)
+                check()
+            }
         }
+        check()
         guard !finished else { return }
         timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { _ in
             MainActor.assumeIsolated { finish() }
