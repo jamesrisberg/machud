@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import HUDKit
 import SwiftUI
 
@@ -149,7 +150,14 @@ final class SettingsWindowModel: ObservableObject {
     @Published var tabs: [SettingsTabModel] = []
     @Published var selection: String = ""
     /// The "Shortcuts" page (MacHUD + every discovered app's commands).
-    @Published var shortcuts: ShortcutsTabModel?
+    @Published var shortcuts: ShortcutsTabModel? {
+        didSet {
+            shortcutsCancellable = shortcuts?.objectWillChange.sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+        }
+    }
+    private var shortcutsCancellable: AnyCancellable?
     /// The "Search" page (activation, built-in sources, app search providers, commands).
     @Published var searchTab: SearchTabModel?
     /// The "Apps" page (catalog installs), when the catalog is wired up.
@@ -219,6 +227,17 @@ final class SettingsWindowModel: ObservableObject {
         } else {
             highlightedSetting = nil
         }
+    }
+
+    /// Whether a search hit in the sidebar is the currently navigated target (including
+    /// legacy `hotkeys.*` hits redirected to Shortcuts).
+    func isSearchHitSelected(_ hit: SettingsSearchItem) -> Bool {
+        guard selection == hit.pageID else { return false }
+        guard let targetKey = hit.targetKey else { return true }
+        if hit.pageID == ShortcutsTabModel.tabID {
+            return shortcuts?.highlightedID == targetKey
+        }
+        return highlightedSetting?.pageID == hit.pageID && highlightedSetting?.targetID == targetKey
     }
 
     /// Jumps from an app's command list or Search page straight to that command in Shortcuts.
@@ -395,9 +414,7 @@ struct SettingsWindowView: View {
                 model: tab,
                 isGeneral: tab.id == "machud",
                 highlightedTargetID: model.highlightedSetting?.pageID == tab.id ? model.highlightedSetting?.targetID : nil,
-                shortcutEntry: { cmdID in
-                    model.shortcuts?.entry(id: "\(tab.id)/\(cmdID)")
-                },
+                shortcuts: model.shortcuts,
                 onJumpToShortcut: { cmdID in
                     model.jumpToShortcut(appID: tab.id, commandID: cmdID)
                 },
@@ -479,11 +496,8 @@ private struct SettingsSidebarView: View {
                     }
                 }
                 if let shortcuts = model.shortcuts {
-                    SidebarRow(
-                        title: "Shortcuts",
-                        symbol: "command",
-                        badgeCount: shortcuts.clashCount > 0 ? shortcuts.clashCount : nil,
-                        badgeTint: .orange,
+                    ShortcutsSidebarRow(
+                        shortcuts: shortcuts,
                         isSelected: model.selection == ShortcutsTabModel.tabID
                     ) {
                         select(ShortcutsTabModel.tabID)
@@ -586,8 +600,7 @@ private struct SettingsSidebarView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                         ForEach(hits) { hit in
-                            let isCurrent = model.selection == hit.pageID
-                                && (hit.targetKey == nil || model.highlightedSetting?.targetID == hit.targetKey)
+                            let isCurrent = model.isSearchHitSelected(hit)
                             Button {
                                 model.selectSearchHit(hit)
                             } label: {
@@ -631,6 +644,23 @@ private struct SettingsSidebarView: View {
     private func select(_ pageID: String) {
         model.highlightedSetting = nil
         model.selection = pageID
+    }
+}
+
+private struct ShortcutsSidebarRow: View {
+    @ObservedObject var shortcuts: ShortcutsTabModel
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        SidebarRow(
+            title: "Shortcuts",
+            symbol: "command",
+            badgeCount: shortcuts.clashCount > 0 ? shortcuts.clashCount : nil,
+            badgeTint: .orange,
+            isSelected: isSelected,
+            action: action
+        )
     }
 }
 
@@ -708,7 +738,7 @@ struct SettingsTabView: View {
     @ObservedObject var model: SettingsTabModel
     var isGeneral: Bool = false
     var highlightedTargetID: String? = nil
-    var shortcutEntry: ((String) -> ShortcutEntry?)? = nil
+    var shortcuts: ShortcutsTabModel? = nil
     var onJumpToShortcut: ((String) -> Void)? = nil
     var onOpenShortcuts: (() -> Void)? = nil
 
@@ -731,7 +761,24 @@ struct SettingsTabView: View {
                 ScrollViewReader { proxy in
                     Form {
                         if hasCommands {
-                            commandsSection
+                            if let shortcuts {
+                                LiveAppCommandsSection(
+                                    appID: model.source.id,
+                                    commands: model.source.commands,
+                                    shortcuts: shortcuts,
+                                    highlightedTargetID: highlightedTargetID,
+                                    onJumpToShortcut: onJumpToShortcut,
+                                    onOpenShortcuts: onOpenShortcuts
+                                )
+                            } else {
+                                AppCommandsSectionBody(
+                                    commands: model.source.commands,
+                                    shortcutEntry: { _ in nil },
+                                    highlightedTargetID: highlightedTargetID,
+                                    onJumpToShortcut: onJumpToShortcut,
+                                    onOpenShortcuts: onOpenShortcuts
+                                )
+                            }
                         }
                         ForEach(displayedForm.sections) { section in
                             Section {
@@ -868,11 +915,39 @@ struct SettingsTabView: View {
         return false
     }
 
-    private var commandsSection: some View {
+}
+
+private struct LiveAppCommandsSection: View {
+    let appID: String
+    let commands: [HUDCommand]
+    @ObservedObject var shortcuts: ShortcutsTabModel
+    let highlightedTargetID: String?
+    let onJumpToShortcut: ((String) -> Void)?
+    let onOpenShortcuts: (() -> Void)?
+
+    var body: some View {
+        AppCommandsSectionBody(
+            commands: commands,
+            shortcutEntry: { cmdID in shortcuts.entry(id: "\(appID)/\(cmdID)") },
+            highlightedTargetID: highlightedTargetID,
+            onJumpToShortcut: onJumpToShortcut,
+            onOpenShortcuts: onOpenShortcuts
+        )
+    }
+}
+
+private struct AppCommandsSectionBody: View {
+    let commands: [HUDCommand]
+    let shortcutEntry: (String) -> ShortcutEntry?
+    let highlightedTargetID: String?
+    let onJumpToShortcut: ((String) -> Void)?
+    let onOpenShortcuts: (() -> Void)?
+
+    var body: some View {
         Section {
-            ForEach(model.source.commands, id: \.id) { command in
+            ForEach(commands, id: \.id) { command in
                 let isHighlighted = highlightedTargetID == "command:\(command.id)"
-                let liveEntry = shortcutEntry?(command.id)
+                let liveEntry = shortcutEntry(command.id)
                 let shortcut: HUDHotKey? = liveEntry != nil ? liveEntry?.effectiveHotKey : command.hotkey
                 let isDisabled = liveEntry?.isDisabled ?? false
                 let hasClash = liveEntry?.clash != nil

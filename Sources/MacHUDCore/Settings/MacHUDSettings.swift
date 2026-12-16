@@ -71,7 +71,7 @@ final class MacHUDSettings {
     private weak var parking: ParkingController?
     /// Wired to `ShortcutRegistry.clash(for:excluding:)` so `settings set hotkeys.*` refuses
     /// family and system clashes consistently with the `shortcuts` verb and UI.
-    var clashCheck: ((HUDHotKey, String) -> ShortcutClash?)?
+    var clashCheck: ((HUDHotKey, Set<String>) -> ShortcutClash?)?
 
     init(store: LayoutStore, parking: ParkingController?) {
         self.store = store
@@ -103,11 +103,11 @@ final class MacHUDSettings {
     /// Checks parsed `hotkeys.*` values for intra-batch duplicates and family/system clashes.
     static func validateHotKeyClashes(
         parsed: [String: HUDSettingValue],
-        clashCheck: ((HUDHotKey, String) -> ShortcutClash?)?
+        clashCheck: ((HUDHotKey, Set<String>) -> ShortcutClash?)?
     ) -> String? {
         var batchChords: [HUDHotKey: String] = [:]
         var updatingIDs: Set<String> = []
-        var candidates: [(key: String, entryID: String, chord: HUDHotKey)] = []
+        var candidates: [(key: String, chord: HUDHotKey)] = []
 
         for key in ["hotkeys.loadoutMenu", "hotkeys.dock", "hotkeys.search"] {
             guard case .string(let text)? = parsed[key], let entryID = hotKeyEntryIDs[key] else { continue }
@@ -118,15 +118,12 @@ final class MacHUDSettings {
                 return "\(key): \(canonical.display) clashes with \(earlierKey) in the same request"
             }
             batchChords[canonical] = key
-            candidates.append((key, entryID, canonical))
+            candidates.append((key, canonical))
         }
 
         guard let clashCheck else { return nil }
         for item in candidates {
-            if let clash = clashCheck(item.chord, item.entryID) {
-                if case .family(let otherID, _, _) = clash, updatingIDs.contains(otherID) {
-                    continue
-                }
+            if let clash = clashCheck(item.chord, updatingIDs) {
                 return "\(item.key): \(item.chord.display) is \(clash.description)"
             }
         }

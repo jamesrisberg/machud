@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Combine
 import HUDKit
 import XCTest
 @testable import MacHUDCore
@@ -221,13 +222,13 @@ final class SettingsRevampTests: XCTestCase {
 
         let applied = MacHUDSettings.validateHotKeyClashes(
             parsed: try MacHUDSettings.schema.validate(["hotkeys.search": "control+option+v", "gap": "12"]),
-            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
         )
         XCTAssertNotNil(applied, "Clashing with Stash's ⌃⌥V must be refused")
 
         let sysProblem = MacHUDSettings.validateHotKeyClashes(
             parsed: try MacHUDSettings.schema.validate(["hotkeys.search": "command+space"]),
-            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
         )
         XCTAssertNotNil(sysProblem, "Clashing with Spotlight ⌘Space must be refused")
 
@@ -236,13 +237,13 @@ final class SettingsRevampTests: XCTestCase {
                 "hotkeys.dock": "control+option+x",
                 "hotkeys.search": "control+option+x",
             ]),
-            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
         )
         XCTAssertNotNil(batchDup, "Two keys set to the same chord in one request must be refused")
 
         let okProblem = MacHUDSettings.validateHotKeyClashes(
             parsed: try MacHUDSettings.schema.validate(["hotkeys.dock": "control+option+k", "hotkeys.search": ""]),
-            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
         )
         XCTAssertNil(okProblem, "Non-clashing chord and empty clear must be accepted")
 
@@ -252,9 +253,116 @@ final class SettingsRevampTests: XCTestCase {
                 "hotkeys.dock": "control+option+k",
                 "hotkeys.search": "control+option+d",
             ]),
-            clashCheck: { hk, id in registry.clash(for: hk, excluding: id) }
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
         )
         XCTAssertNil(swapProblem, "Reusing a chord vacated in the same settings set batch is valid")
+    }
+
+    func testBatchSwapStillRefusesSystemAndOtherFamilyClashes() throws {
+        // Spotlight holds ⌘Space AND search currently holds ⌘Space (existing clash).
+        // Swapping search -> ⌃⌥K and dock -> ⌘Space must STILL be refused against Spotlight,
+        // even though search is being updated in the same batch.
+        let spotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
+        var initial = Config.defaults
+        initial.hotkeys?.search = spotlight
+        let configBox = Box(initial)
+        let registry = makeLiveRegistry(configBox: configBox, systemShortcuts: [spotlight: "Spotlight"])
+
+        let systemBypassAttempt = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate([
+                "hotkeys.search": "control+option+k",
+                "hotkeys.dock": "command+space",
+            ]),
+            clashCheck: { hk, excluded in registry.clash(for: hk, excluding: excluded) }
+        )
+        XCTAssertNotNil(systemBypassAttempt, "Vacating ⌘Space on search must not allow dock to take Spotlight's ⌘Space")
+
+        // Same bug for another non-updating family entry: Stash holds ⌃⌥V AND search also holds ⌃⌥V.
+        // Updating search -> ⌃⌥K and dock -> ⌃⌥V must STILL clash with Stash's toggle!
+        var familyConflict = Config.defaults
+        familyConflict.hotkeys?.search = HUDHotKey(key: "v", modifiers: ["control", "option"])
+        let familyBox = Box(familyConflict)
+        let familyRegistry = makeLiveRegistry(configBox: familyBox)
+
+        let familyBypassAttempt = MacHUDSettings.validateHotKeyClashes(
+            parsed: try MacHUDSettings.schema.validate([
+                "hotkeys.search": "control+option+k",
+                "hotkeys.dock": "control+option+v",
+            ]),
+            clashCheck: { hk, excluded in familyRegistry.clash(for: hk, excluding: excluded) }
+        )
+        XCTAssertNotNil(familyBypassAttempt, "Vacating ⌃⌥V on search must not bypass Stash's ⌃⌥V family clash")
+    }
+
+    func testMacHUDSettingsApplyLeavesNonHotkeyFieldsUntouchedOnClashRefusal() throws {
+        let initial = Config(gap: 4, trigger: .shift, grid: .default, layouts: [], loadouts: [], hotkeys: .defaults)
+        let encoded = try String(decoding: JSONEncoder().encode(initial), as: UTF8.self)
+        guard try TestConfig.write(encoded) else { return XCTFail("TestConfig could not pin LayoutStore") }
+
+        let store = LayoutStore()
+        store.load()
+        let previousEnabled = store.enabled
+        store.enabled = true
+        addTeardownBlock { store.enabled = previousEnabled }
+
+        let spotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
+        let registry = makeLiveRegistry(
+            configBox: Box(store.config),
+            systemShortcuts: [spotlight: "Spotlight"]
+        )
+        let settings = MacHUDSettings(store: store, parking: nil)
+        settings.clashCheck = { hk, excluded in registry.clash(for: hk, excluding: excluded) }
+
+        // Sending enabled=false, gap=24, and a clashing hotkeys.search=command+space must fail all-or-nothing.
+        XCTAssertThrowsError(try settings.apply([
+            "enabled": "false",
+            "gap": "24",
+            "hotkeys.search": "command+space",
+        ]))
+        XCTAssertTrue(store.enabled, "enabled must not change when hotkey clash refuses apply")
+        XCTAssertEqual(store.config.gap, 4, "gap must not change when hotkey clash refuses apply")
+        XCTAssertNil(store.config.hotkeys?.search, "clashing hotkey must not be saved")
+    }
+
+    func testSettingsWindowModelPropagatesShortcutsModelChangesAndSearchHitSelection() throws {
+        let spotlight = HUDHotKey(key: "space", modifiers: ["command"]).canonical
+        var initial = Config.defaults
+        initial.hotkeys?.search = spotlight
+        let configBox = Box(initial)
+        let registry = makeLiveRegistry(configBox: configBox, systemShortcuts: [spotlight: "Spotlight"])
+        let ds = LiveShortcutsDataSource(registry: registry)
+        let shortcutsModel = ShortcutsTabModel(dataSource: ds)
+        shortcutsModel.reload()
+
+        let windowModel = SettingsWindowModel()
+        windowModel.tabs = makeSources().map(SettingsTabModel.init)
+        windowModel.shortcuts = shortcutsModel
+        XCTAssertEqual(windowModel.shortcuts?.clashCount, 1)
+
+        var windowNotified = 0
+        let cancellable = windowModel.objectWillChange.sink { _ in windowNotified += 1 }
+        defer { cancellable.cancel() }
+
+        // Mutate directly via ShortcutRegistry (as `machud shortcuts clear` over the socket does).
+        _ = try registry.clear(id: ShortcutRegistry.MacHUDID.search)
+        XCTAssertEqual(windowModel.shortcuts?.clashCount, 0)
+        XCTAssertGreaterThan(windowNotified, 0, "SettingsWindowModel must emit objectWillChange when ShortcutsTabModel updates")
+
+        // Redirected hotkeys.* search hit should be reported as selected after selectSearchHit.
+        windowModel.searchQuery = "hotkeys.search"
+        let hit = try XCTUnwrap(windowModel.searchResults.first)
+        XCTAssertEqual(hit.pageID, ShortcutsTabModel.tabID)
+        XCTAssertEqual(hit.targetKey, ShortcutRegistry.MacHUDID.search)
+        windowModel.selectSearchHit(hit)
+        XCTAssertTrue(windowModel.isSearchHitSelected(hit), "Redirected Shortcuts search hit must report as selected")
+
+        let otherHit = SettingsSearchItem(
+            id: "setting:shortcuts:hotkeys.dock", kind: .setting,
+            pageID: ShortcutsTabModel.tabID, pageTitle: "Shortcuts", pageSymbol: "command",
+            targetKey: ShortcutRegistry.MacHUDID.dock, title: "Tool dock", subtitle: "Shortcuts · MacHUD",
+            help: nil, keywords: []
+        )
+        XCTAssertFalse(windowModel.isSearchHitSelected(otherHit))
     }
 
     // MARK: - Live ShortcutRegistry <-> ShortcutsTabModel integration

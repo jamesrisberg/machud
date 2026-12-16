@@ -421,7 +421,7 @@ extension AppDelegate {
         reg.registerControl(control)
         shortcuts = reg
         machud.bindShortcuts(reg)
-        hudHost.ownSettings?.clashCheck = { [weak reg] hk, entryID in reg?.clash(for: hk, excluding: entryID) }
+        hudHost.ownSettings?.clashCheck = { [weak reg] hk, excluded in reg?.clash(for: hk, excluding: excluded) }
         let previous = store.onChange
         store.onChange = { [weak reg, weak machud] in
             previous?()
