@@ -51,6 +51,22 @@ final class WidgetGateTests: XCTestCase {
         XCTAssertEqual(items.first?.symbol, "list.bullet")
     }
 
+    func testHoverPlusWindowedAppStaysHoverInDockWithHoverPanelFirst() {
+        let comboID = "xyz.machud.combo"
+        let combo = ExternalApp(
+            manifest: HUDManifest(id: comboID, name: "Combo", socket: "combo", panels: [
+                HUDManifest.Panel(id: "dashboard", title: "Dashboard", symbol: "terminal", kind: .windowed),
+                HUDManifest.Panel(id: "quick", title: "Quick", symbol: "bolt", kind: .hover, order: 5),
+            ]),
+            bundleURL: URL(fileURLWithPath: "/Applications/Combo.app")
+        )
+        let items = ToolDockModel.items(apps: [combo], hasParked: false)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].behaviour, .hover)
+        XCTAssertEqual(items[0].group, 0)
+        XCTAssertEqual(items[0].panelIDs, ["\(comboID)/quick", "\(comboID)/dashboard"])
+    }
+
     func testWidgetAndUnknownKindsAreNeverRegisteredAsPanels() {
         let ids = externals.registry.panels.map(\.id)
         XCTAssertEqual(ids, ["\(mixedID)/list"])

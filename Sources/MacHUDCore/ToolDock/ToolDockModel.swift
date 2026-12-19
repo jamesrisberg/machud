@@ -52,17 +52,30 @@ enum ToolDockModel {
         let byName = apps.filter { !$0.manifest.dockPanels.isEmpty && !hidden.contains($0.id) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         // dockSorted keeps ties in the order given (by name here); tag each app's lead panel
-        // with its index so the result maps back.
+        // with its index so the result maps back. When an app has a single hover panel alongside
+        // windowed panels, the hover panel leads so hovering opens it while windowed panels remain
+        // accessible from the context menu, hotkeys, and loadouts.
+        func orderedDockPanels(for app: ExternalApp) -> [HUDManifest.Panel] {
+            let panels = app.manifest.dockPanels
+            let hovers = panels.filter { $0.kind == .hover }
+            if hovers.count == 1 {
+                return hovers + panels.filter { $0.kind != .hover }
+            }
+            return panels
+        }
         let leads = byName.enumerated().map { i, app -> HUDManifest.Panel in
-            var lead = app.manifest.dockPanels[0]
+            var lead = orderedDockPanels(for: app)[0]
             lead.id = String(i)
             return lead
         }
         let sorted = HUDManifest.dockSorted(leads).compactMap { Int($0.id).map { byName[$0] } }
         var out: [ToolDockItem] = sorted.map { app in
-            let panels = app.manifest.dockPanels
+            let panels = orderedDockPanels(for: app)
             let lead = panels[0]
-            let behaviour: ToolDockItem.Behaviour = panels.count > 1 ? .menu : (lead.kind == .hover ? .hover : .windowed)
+            let hoverCount = panels.filter { $0.kind == .hover }.count
+            let behaviour: ToolDockItem.Behaviour = hoverCount == 1
+                ? .hover
+                : (panels.count > 1 ? .menu : (lead.kind == .hover ? .hover : .windowed))
             let drop = panels.first { $0.capabilities.contains(HUDDrop.capability) }
             return ToolDockItem(id: app.id, title: app.name, symbol: lead.symbol ?? app.manifest.iconName ?? "app",
                                 source: .app(app.id), behaviour: behaviour,
