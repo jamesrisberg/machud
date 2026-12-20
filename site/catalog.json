@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T19:12:11Z",
-  "hudkit": "0.6.0",
+  "updatedAt": "2026-12-20T22:30:48Z",
+  "hudkit": "0.6.1",
   "apps": [
     {
       "id": "com.jrisberg.machud",
