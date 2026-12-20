@@ -4,63 +4,28 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>MacHUD</title>
         <item>
-            <title>0.6.3</title>
-            <pubDate>Wed, 16 Dec 2026 14:11:31 -0500</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.3</sparkle:fullReleaseNotesLink>
-            <sparkle:version>432</sparkle:version>
-            <sparkle:shortVersionString>0.6.3</sparkle:shortVersionString>
+            <title>0.6.4</title>
+            <pubDate>Sun, 20 Dec 2026 17:44:30 -0500</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.4</sparkle:fullReleaseNotesLink>
+            <sparkle:version>437</sparkle:version>
+            <sparkle:shortVersionString>0.6.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description sparkle:format="markdown"><![CDATA[### Added
-- **Unified shortcut hosting and conflict protection**: MacHUD now hosts shortcuts for every
-  discovered MacHUD family app alongside its own shortcuts in one registry (`machud shortcuts
-  list|set|clear`), storing per-command overrides in `layouts.json` (`shortcuts`) and refusing
-  clashes with other family shortcuts or enabled macOS shortcuts like Spotlight's ⌘Space. Hold
-  shortcuts route press and release through MacHUD, and when MacHUD is not running each app
-  falls back to its default shortcuts.
-- **Commands in the search bar**: Commands from every discovered MacHUD app appear directly
-  alongside apps, loadouts, and files with each app's icon and effective shortcut. Commands that
-  need text switch the bar into an inline argument field, destructive commands confirm inline,
-  and pressing a shortcut bound to either opens the search bar at that command.
-- **Live search results from running apps**: Any running MacHUD app that declares search
-  support (such as Stash snippets and Quick Draw images, or Scratch pads) now returns results
-  directly inside the search bar, including image thumbnails.
-- A unified **Shortcuts** page in Settings grouping MacHUD's hotkeys and every discovered app's
-  commands with filtering, a key recorder, clash warnings, reset-to-default, and disable controls.
-- A dedicated **Search** page in Settings showing the search bar's activation shortcut, built-in
-  sources, app search providers, and apps offering commands in search.
-- **Bundled "Hey Computer" preset and custom wake words**: `"Hey Computer"` now ships bundled
-  as an Apache-2.0 preset for immediate use once the shared 2.4 MB wake feature models are
-  downloaded (or reused from Hey Jarvis), and can be retrained anytime with optional personal
-  voice samples. Create and train your own wake phrases directly on your Mac in **Settings →
-  Voice → Wake word → Use my own phrase…** (and via `machud voice wake`): training runs in a
-  separate low-priority background process using Kokoro speech synthesis and MLX with zero large
-  negative-bank downloads, live phrase-quality advice, multi-line progress status, optional 3–5
-  voice samples with a **Delete recordings** button, and Parakeet speech confirmation on every
-  wake. Switching wake phrases automatically applies each model's recommended sensitivity
-  threshold (0.53 for Hey Jarvis, 0.70 or the calibrated threshold for Hey Computer and custom
-  phrases), while remaining manually adjustable with the Sensitivity slider.
+- Tool Dock: multi-panel apps with a single hover panel alongside windowed panels now keep that
+  hover panel hoverable from the dock.
 
-### Changed
-- **Revamped Settings window with sidebar navigation and cross-app search.** The crowded top tab bar
-  is replaced by a sidebar listing General, Shortcuts, Search, Loadouts, Voice, Brain, Apps, and
-  each discovered MacHUD app.
-- Type in the search field at the top of the sidebar to search every setting and command across
-  MacHUD and every discovered app without launching stopped apps; selecting a hit jumps straight to
-  that page and highlights the matching setting.
-- Each app's settings page now shows its declared commands and effective shortcuts above its
-  settings, with links straight to the unified Shortcuts page.
-- The MCP tools (`machud-mcp`) now expose each app's manifest commands in `list_app_actions`
-  (with titles, help text, input arguments, confirmation flags, and hold commands marked
-  not runnable) and accept command ids in `app_action`. Commands marked unavailable to agents
-  are hidden and refused (including through their backing bare verbs), destructive commands
-  and their backing verbs require `confirmed: true`, and showing a panel from MCP does not
-  take keyboard focus.
+### Fixed
+- Tool Dock: stopped saving a windowed dashboard's frame as the hover panel's size on
+  multi-panel apps.
+- Rebuilt against HUDKit 0.6.1: windowed `HUDPanelWindow`s now clamp to the display's
+  `visibleFrame` and automatically re-fit after display unplug or wake so the top bar cannot
+  get stranded above the menu bar.
 ]]></description>
-            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.3/MacHUD-0.6.3.zip" length="30032228" type="application/octet-stream" sparkle:edSignature="E8YKRp0xoXz5vypJc1N8XZiebIMmn6ylZJZ+fOwpJccLU6UOMIZvt2BfIbutbQjYTK+26VRBMiQ9bGUXYsKTDA=="></enclosure>
+            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.4/MacHUD-0.6.4.zip" length="30059549" type="application/octet-stream" sparkle:edSignature="xiP5NXv20m0jqWrbt59rN8j1GdSLRI5ZW2y5r0abUcLbbOXKCUJfJl9tqb5uCBhXclSUVCMdxq/hfooNhQeWDQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: HwONKuAfCToMTd10oaTP3AKCmEbS1id5p2IECJobf0qTRKK5gK98L7gm8E5P8FzG/z0XZe4/eijVfwG+1FafAQ==
-length: 4972
+edSignature: K7xKaIrJfrom03DrN6HT2XFvNIBh4+2wBEaDDymu/3lPjAqZ4NoDEPPxCslvLzkqj+5MtfQfuk7nY7oBim3TAQ==
+length: 1807
 -->
