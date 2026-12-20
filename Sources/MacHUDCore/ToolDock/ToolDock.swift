@@ -554,9 +554,12 @@ final class ToolDock: NSObject, Panel {
             return
         }
         guard let panelID = item.panelIDs.first, let panel = registry.panel(id: panelID) as? ExternalPanel else { return }
-        // A panel the user resized keeps that size next time.
-        if panel.health == .running,
-           let now = externals.supervisor.record(panel.app.id)?.frames[panel.panelID] ?? panel.currentFrame {
+        // A panel the user resized keeps that size next time. For multi-panel apps (e.g. a hover
+        // panel alongside a larger windowed dashboard), `panel.currentFrame` returns the app's
+        // largest window, so only fall back to it when the app has a single dock panel.
+        let tracked = externals.supervisor.record(panel.app.id)?.frames[panel.panelID]
+        let fallback = panel.app.manifest.dockPanels.count == 1 ? panel.currentFrame : nil
+        if panel.health == .running, let now = tracked ?? fallback {
             remember(now, for: panel.id)
         }
         panel.hide(HUDPanelTransition(to: slot?.edge, anchor: slot?.frame, reason: .hover))
