@@ -6,6 +6,19 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-20
+
+### Added
+- Tool Dock: multi-panel apps with a single hover panel alongside windowed panels now keep that
+  hover panel hoverable from the dock.
+
+### Fixed
+- Tool Dock: stopped saving a windowed dashboard's frame as the hover panel's size on
+  multi-panel apps.
+- Rebuilt against HUDKit 0.6.1: windowed `HUDPanelWindow`s now clamp to the display's
+  `visibleFrame` and automatically re-fit after display unplug or wake so the top bar cannot
+  get stranded above the menu bar.
+
 ## [0.6.3] - 2026-12-16
 
 ### Added
