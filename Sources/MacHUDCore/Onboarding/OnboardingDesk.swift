@@ -119,7 +119,7 @@ final class LiveOnboardingLoadouts: OnboardingLoadouts {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { done(.failure(OnboardingProblem("Give the loadout a name."))); return }
         guard Accessibility.isTrusted else {
-            done(.failure(OnboardingProblem("MacHUD needs Accessibility to see your windows: grant it in Permissions.")))
+            done(.failure(OnboardingProblem("Allow window control in Permissions so MacHUD can see your windows.")))
             return
         }
         let screen = ScreenCoords.screen(containing: NSEvent.mouseLocation) ?? NSScreen.main

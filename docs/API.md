@@ -507,7 +507,12 @@ MacHUD also serves the HUDKit contract every MacHUD-aware app implements (see HU
 
 | Command | Args | Effect |
 | --- | --- | --- |
-| `permissions` | `request=1` (optional) | Accessibility and per-app Automation status (`granted`, `denied`, `notAsked`, `notRunning`). With `request=1`, shows the macOS prompts for anything missing: System Events is launched to ask; Arc and Safari are asked only when running |
+| `permissions` | `request=1` (optional) | Accessibility and per-app Automation status (`granted`, `denied`, `notAsked`, `notRunning`). `accessibility` is true for any window control grant. `accessibilityScope` is `none`, `selectedApps` or `systemWide`. With `request=1`, MacHUD requests missing permissions, launching System Events if needed and asking for Arc and Safari only when running. Isolated instances only report status. |
+
+On macOS 27.3, a request without window access opens Privacy & Security › System & App
+Protection Override. Enable MacHUD there, using + if missing. A grant for selected apps
+allows snapping only in those apps. The report reflects access at the time of the call.
+Run `machud permissions` again after changing access.
 
 Automation entries appear in System Settings › Privacy & Security › Automation
 only after macOS has prompted for that target, so run `machud permissions
@@ -921,7 +926,7 @@ Voice and Brain tabs do.
 
 | Command | Args | Effect |
 | --- | --- | --- |
-| `onboarding` / `onboarding status` | | `visible`, `record` (`{status: inProgress\|completed\|skipped, step, updatedAt, sections {<section>: done\|skipped}, loadout}` or null), `steps[]`, `step`, `compact` (`arrange`, `practice` or null), `sections {<section>: todo\|done\|skipped}`, `permissions {accessibility, microphone}`, `voice {status, on, keyMode, phase, connected, speechModel, history?}`, `brain {ready, enabled, runtime, workspace, workspaceIsDefault, replies {speak, voice, kokoro?}, problem?, runtimes[]?, statusError?}`, `apps[] {id, state}`, `toolDock {enabled, position, screen}`, `loadout {name, screen, regions[]}` or null, `radial {hotkey, target, applied?}` |
+| `onboarding` / `onboarding status` | | `visible`, `record` (`{status: inProgress\|completed\|skipped, step, updatedAt, sections {<section>: done\|skipped}, loadout}` or null), `steps[]`, `step`, `compact` (`arrange`, `practice` or null), `sections {<section>: todo\|done\|skipped}`, `permissions {accessibility, accessibilityScope, microphone}`, `voice {status, on, keyMode, phase, connected, speechModel, history?}`, `brain {ready, enabled, runtime, workspace, workspaceIsDefault, replies {speak, voice, kokoro?}, problem?, runtimes[]?, statusError?}`, `apps[] {id, state}`, `toolDock {enabled, position, screen}`, `loadout {name, screen, regions[]}` or null, `radial {hotkey, target, applied?}` |
 | `onboarding show` | `step=welcome\|permissions\|voice\|brain\|apps\|tooldock\|loadout\|radial\|done` | shows it at `step`, else where it was left (the start once finished or skipped) |
 | `onboarding hide` | | closes it to finish later |
 | `onboarding next` / `back` | | moves while it is showing; `next` marks the section as the button does (on the welcome page it goes to the first section not done, on the last step it finishes) |

@@ -33,7 +33,8 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var marks: [OnboardingStep: OnboardingSectionStatus] = [:]
     /// Non-nil while the overlay is a small card so the desktop is free to use.
     @Published private(set) var compact: Compact?
-    @Published private(set) var accessibility = false
+    @Published private(set) var accessibilityScope: Accessibility.Scope = .none
+    var accessibility: Bool { accessibilityScope != .none }
     @Published private(set) var microphone: MicrophoneAccess = .notAsked
     /// Why a permission button did nothing, or what to do next.
     @Published private(set) var permissionNote: String?
@@ -255,13 +256,13 @@ final class OnboardingModel: ObservableObject {
     // MARK: - Permissions
 
     func refreshPermissions() {
-        if accessibility != permissions.accessibility { accessibility = permissions.accessibility }
+        let scope = permissions.accessibilityScope
+        if accessibilityScope != scope { accessibilityScope = scope }
         if microphone != permissions.microphone { microphone = permissions.microphone }
     }
 
     func requestAccessibility() {
-        permissionNote = permissions.requestAccessibility()
-            ?? "Turn MacHUD on in System Settings › Privacy & Security › Accessibility. This updates by itself."
+        permissionNote = permissions.requestAccessibility() ?? Accessibility.instructions
     }
 
     func requestMicrophone() {
@@ -602,7 +603,8 @@ final class OnboardingModel: ObservableObject {
             "step": step.rawValue,
             "compact": compact.map { $0.rawValue as Any } ?? NSNull(),
             "sections": sectionsJSON,
-            "permissions": ["accessibility": accessibility, "microphone": microphone.rawValue],
+            "permissions": ["accessibility": accessibility, "accessibilityScope": accessibilityScope.rawValue,
+                            "microphone": microphone.rawValue],
             "voice": voiceJSON,
             "brain": brainJSON,
             "apps": apps.rows.map { ["id": $0.id, "state": $0.status.state.rawValue] },

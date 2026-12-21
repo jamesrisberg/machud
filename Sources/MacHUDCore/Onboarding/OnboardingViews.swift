@@ -430,13 +430,16 @@ struct PermissionsStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             StepTitle(title: "Permissions", subtitle: "Grant these permissions so MacHUD can work at full power.")
-            permission(symbol: "macwindow.on.rectangle", title: "Accessibility",
-                       why: "To see and move other apps' windows: snapping, loadouts and parking.",
-                       granted: model.accessibility, status: model.accessibility ? "Granted" : "Needed") {
-                if !model.accessibility {
+            permission(symbol: "macwindow.on.rectangle", title: "Window control",
+                       why: !model.accessibility && Accessibility.usesSettingsForRequests
+                           ? Accessibility.instructions : "Used for snapping, loadouts and parking.",
+                       granted: model.accessibility, status: model.accessibilityScope.description.capitalized) {
+                let showPrompt = !model.accessibility && !Accessibility.usesSettingsForRequests
+                if showPrompt {
                     Button("Ask macOS") { model.requestAccessibility() }.buttonStyle(HUDButtonStyle(kind: .primary))
                 }
-                Button("Open System Settings") { model.openAccessibilitySettings() }.buttonStyle(HUDButtonStyle(kind: .secondary))
+                Button("Open System Settings") { model.openAccessibilitySettings() }
+                    .buttonStyle(HUDButtonStyle(kind: model.accessibility || showPrompt ? .secondary : .primary))
             }
             permission(symbol: "mic.fill", title: "Microphone",
                        why: "So the voice host hears you while you hold fn, and listens for the wake word when it is on. Nothing is recorded otherwise.",

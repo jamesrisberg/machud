@@ -24,7 +24,7 @@ enum OnboardingStep: String, CaseIterable, Codable, Equatable {
     var summary: String {
         switch self {
         case .welcome: return ""
-        case .permissions: return "Accessibility and the microphone"
+        case .permissions: return "Window control and the microphone"
         case .voice: return "Dictate anywhere with the fn key"
         case .brain: return "The agent, its folder and its voice"
         case .apps: return "HUD apps for the tool dock"

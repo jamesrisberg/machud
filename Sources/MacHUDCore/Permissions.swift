@@ -22,8 +22,6 @@ enum Permissions {
         Target(bundleID: "com.apple.Safari", name: "Safari", why: "open and capture Safari windows", launchable: false),
     ]
 
-    static var accessibility: Bool { AXIsProcessTrusted() }
-
     /// Current Automation status for `bundleID`; never prompts.
     static func automation(_ bundleID: String) -> Status {
         determine(bundleID, ask: false)
@@ -58,25 +56,26 @@ enum Permissions {
     }
 
     struct Report {
-        var accessibility: Bool
+        var scope: Accessibility.Scope
+        var accessibility: Bool { scope != .none }
         var automation: [(target: Target, status: Status)]
 
         var json: [String: Any] {
-            ["ok": true, "accessibility": accessibility,
+            ["ok": true, "accessibility": accessibility, "accessibilityScope": scope.rawValue,
              "automation": automation.map { ["app": $0.target.name, "bundleID": $0.target.bundleID,
                                              "status": $0.status.rawValue, "for": $0.target.why] }]
         }
     }
 
     static func report() -> Report {
-        Report(accessibility: accessibility,
+        Report(scope: .current,
                automation: targets.filter { isInstalled($0.bundleID) }.map { ($0, automation($0.bundleID)) })
     }
 
     /// Prompt for everything still missing. Launches System Events if needed;
     /// browsers are asked only when already running, so nothing pops open uninvited.
     static func requestAll() -> Report {
-        if !accessibility { Accessibility.requestTrust() }
+        guard !Env.isIsolated else { return report() }
         for t in targets where isInstalled(t.bundleID) {
             if !isRunning(t.bundleID) {
                 guard t.launchable, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t.bundleID) else { continue }
@@ -88,6 +87,7 @@ enum Permissions {
             }
             if automation(t.bundleID) != .granted { requestAutomation(t.bundleID) }
         }
+        if !Accessibility.isTrusted { Accessibility.requestFromUser() }
         return report()
     }
 
@@ -99,7 +99,7 @@ enum Permissions {
 
     static func menuItems() -> [NSMenuItem] {
         let r = report()
-        var lines: [String] = [r.accessibility ? "Accessibility: granted" : "Accessibility: missing"]
+        var lines = ["Window control: \(r.scope.description)"]
         for (t, s) in r.automation {
             let word: String
             switch s {
@@ -113,12 +113,11 @@ enum Permissions {
         }
         let parent = NSMenuItem(title: r.accessibility ? "Permissions" : "⚠︎ Permissions", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        if !r.accessibility {
-            let warn = NSMenuItem(title: "⚠︎ Grant Accessibility Access…", action: #selector(PermissionsMenuTarget.openAccessibility), keyEquivalent: "")
-            warn.target = PermissionsMenuTarget.shared
-            sub.addItem(warn)
-            sub.addItem(.separator())
-        }
+        let windowSettings = NSMenuItem(title: "Open \(Accessibility.paneName)…",
+                                        action: #selector(PermissionsMenuTarget.openAccessibility), keyEquivalent: "")
+        windowSettings.target = PermissionsMenuTarget.shared
+        sub.addItem(windowSettings)
+        sub.addItem(.separator())
         for line in lines {
             let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -143,10 +142,14 @@ final class PermissionsMenuTarget: NSObject {
 
     @objc func request() {
         let r = Permissions.requestAll()
-        let missing = r.automation.filter { $0.status != .granted }.map { $0.target.name }
-        let detail = missing.isEmpty ? "Everything MacHUD needs is granted."
-            : "Still missing: \(missing.joined(separator: ", ")). Browsers are asked when they are running; System Settings › Privacy & Security › Automation lists what was answered."
-        Toast.show(r.accessibility ? "Permissions checked" : "Accessibility is required", detail: detail, seconds: 5)
+        guard r.accessibility else {
+            Toast.show("MacHUD needs permission to move windows", detail: Accessibility.instructions, seconds: 8)
+            return
+        }
+        let missing = r.automation.filter { $0.status != .granted && $0.status != .notRunning }.map { $0.target.name }
+        let detail = missing.isEmpty ? "Window control: \(r.scope.description)."
+            : "Check Privacy & Security › Automation for \(missing.joined(separator: ", "))."
+        Toast.show("Permissions checked", detail: detail, seconds: 5)
     }
 
     @objc func openSettings() { Permissions.openAutomationSettings() }

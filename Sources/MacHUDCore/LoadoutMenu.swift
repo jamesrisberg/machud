@@ -249,7 +249,7 @@ final class LoadoutMenu {
     @discardableResult
     private func requireAccessibility(for what: String) -> Bool {
         guard !Accessibility.isTrusted else { return true }
-        Toast.ask("MacHUD cannot \(what): Accessibility access is off",
+        Toast.ask("MacHUD needs permission to \(what)",
                   button: "Open Settings", seconds: 8) { Accessibility.openSettings() }
         return false
     }

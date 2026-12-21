@@ -6,7 +6,7 @@ import HUDKit
 
 @MainActor
 final class FakeOnboardingPermissions: OnboardingPermissions {
-    var accessibility = false
+    var accessibilityScope: Accessibility.Scope = .none
     var microphone: MicrophoneAccess = .notAsked
     var requests: [String] = []
 
@@ -387,7 +387,7 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(Set(OnboardingStep.sections.map { model.status(of: $0) }), [.todo])
 
         // Get started goes to the first section that is not done.
-        permissions.accessibility = true
+        permissions.accessibilityScope = .systemWide
         permissions.microphone = .granted
         model.refreshPermissions()
         XCTAssertEqual(model.status(of: .permissions), .done, "granted: done by itself")
@@ -408,13 +408,13 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(model.step, .loadout)
 
         // A skipped section still turns done by itself: permissions revoked then granted.
-        permissions.accessibility = false
+        permissions.accessibilityScope = .none
         model.refreshPermissions()
         XCTAssertEqual(model.status(of: .permissions), .todo)
         model.go(to: .permissions)
         model.skipSection()
         XCTAssertEqual(model.status(of: .permissions), .skipped)
-        permissions.accessibility = true
+        permissions.accessibilityScope = .systemWide
         model.tick()
         XCTAssertEqual(model.status(of: .permissions), .done)
 
@@ -588,11 +588,38 @@ final class OnboardingTests: XCTestCase {
 
     // MARK: - Permissions
 
+    func testWindowControlScopeUpdatesEvenWhenTrustStaysTrue() {
+        let model = makeModel()
+        for scope in [Accessibility.Scope.none, .selectedApps, .systemWide, .none] {
+            permissions.accessibilityScope = scope
+            model.tick()
+            XCTAssertEqual(model.accessibilityScope, scope)
+            XCTAssertEqual(model.accessibility, scope != .none)
+            let report = Permissions.Report(scope: scope, automation: []).json
+            XCTAssertEqual(report["accessibility"] as? Bool, scope != .none)
+            XCTAssertEqual(report["accessibilityScope"] as? String, scope.rawValue)
+        }
+    }
+
+    func testWindowPermissionGuidanceNamesThePaneAndKeepsIsolatedRequestsInert() {
+        let model = makeModel()
+        model.requestAccessibility()
+        XCTAssertTrue(model.permissionNote?.contains(Accessibility.paneName) == true)
+        if #available(macOS 27.3, *) {
+            XCTAssertTrue(Accessibility.usesSettingsForRequests)
+            XCTAssertEqual(Accessibility.paneName, "System & App Protection Override")
+            XCTAssertTrue(model.permissionNote?.contains("+") == true)
+        }
+        let isolated = LiveOnboardingPermissions(isolated: true)
+        XCTAssertEqual(isolated.requestAccessibility(), LiveOnboardingPermissions.isolatedNote)
+        XCTAssertEqual(isolated.openAccessibilitySettings(), LiveOnboardingPermissions.isolatedNote)
+    }
+
     func testPermissionsFollowTheSystemAndAskThroughIt() {
         let model = makeModel()
         XCTAssertFalse(model.accessibility)
         XCTAssertFalse(model.permissionsGranted)
-        permissions.accessibility = true
+        permissions.accessibilityScope = .systemWide
         model.tick()
         XCTAssertTrue(model.accessibility, "granted in System Settings, picked up by the tick")
         model.requestMicrophone()
@@ -877,7 +904,7 @@ final class OnboardingTests: XCTestCase {
 
         model.go(to: .brain)
         XCTAssertTrue(spin(until: { model.brain != nil && model.kokoro != nil }))
-        permissions.accessibility = true
+        permissions.accessibilityScope = .systemWide
         model.refreshPermissions()
         model.go(to: .voice)
         model.next()                       // Voice is on: done.

@@ -75,10 +75,16 @@ HUDKit's shared `hud-build.sh`/`hud-install.sh`; MacHUD's extras live in
 [scripts/install-hooks.sh](scripts/install-hooks.sh). To check out every sibling at once, see
 [Build from source](#build-from-source).
 
-The setup guide asks macOS for **Accessibility** access (needed to see and move
-other apps' windows) and the microphone (for voice). Grant Accessibility in System Settings → Privacy & Security →
-Accessibility; the app starts watching drags as soon as it's trusted. `machud
-permissions request=1` shows every missing prompt (Accessibility and Automation).
+For snapping, loadouts and parking, open **Permissions** in MacHUD’s menu and choose
+the window control settings at the top. On macOS 27.3, this opens **Privacy & Security →
+System & App Protection Override**. Enable MacHUD, using **+** to select it if missing.
+**Choose Apps** limits control to the apps you select. System-wide access allows much
+more than moving windows. Review [Apple’s explanation](https://support.apple.com/en-us/149699)
+before choosing **Bypass System Protections**.
+
+MacHUD starts watching drags when access is granted. `machud permissions` reports the
+scope. Automation covers separate actions such as switching desktops. The setup guide
+also asks for the microphone for voice.
 
 ## Use
 

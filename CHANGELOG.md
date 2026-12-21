@@ -6,6 +6,11 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- On macOS 27.3, requesting window control opens System & App Protection Override and
+  explains how to add MacHUD. The Permissions menu and setup guide show whether MacHUD
+  can control selected apps or the whole Mac.
+
 ## [0.6.4] - 2026-12-20
 
 ### Added

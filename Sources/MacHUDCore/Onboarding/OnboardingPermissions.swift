@@ -10,9 +10,9 @@ enum MicrophoneAccess: String, Equatable {
 /// or System Settings pane ever opens from a test.
 @MainActor
 protocol OnboardingPermissions: AnyObject {
-    var accessibility: Bool { get }
+    var accessibilityScope: Accessibility.Scope { get }
     var microphone: MicrophoneAccess { get }
-    /// Shows macOS's Accessibility prompt. Returns a note when it cannot.
+    /// Requests window access through the system prompt or Settings.
     func requestAccessibility() -> String?
     /// Asks for the microphone (macOS prompts once), then reports the answer.
     func requestMicrophone(_ done: @escaping @MainActor (MicrophoneAccess) -> Void) -> String?
@@ -30,7 +30,7 @@ final class LiveOnboardingPermissions: OnboardingPermissions {
 
     init(isolated: Bool = Env.isIsolated) { self.isolated = isolated }
 
-    var accessibility: Bool { Accessibility.isTrusted }
+    var accessibilityScope: Accessibility.Scope { .current }
 
     var microphone: MicrophoneAccess {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -43,8 +43,7 @@ final class LiveOnboardingPermissions: OnboardingPermissions {
 
     func requestAccessibility() -> String? {
         guard !isolated else { return Self.isolatedNote }
-        // macOS shows its prompt once per app; after that only System Settings changes it.
-        if askedAccessibility { Accessibility.openSettings() } else { Accessibility.requestTrust() }
+        Accessibility.requestFromUser(repeated: askedAccessibility)
         askedAccessibility = true
         return nil
     }
