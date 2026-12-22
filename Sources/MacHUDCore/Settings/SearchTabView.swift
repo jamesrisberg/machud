@@ -29,6 +29,7 @@ final class SearchTabModel: ObservableObject {
         var id: String { appID }
     }
 
+    @Published var semantic: SemanticSearch?
     @Published private(set) var scope = DocumentScope()
     var saveScope: ((DocumentScope) -> String?)?
 
@@ -105,6 +106,7 @@ final class SearchTabModel: ObservableObject {
             "commandApps": commandApps.map { ["app": $0.appID, "commands": $0.commandCount] as [String: Any] },
         ]
         if let hk = searchHotKey { d["hotkey"] = hk.display }
+        d["semantic"] = semantic?.json
         return d
     }
 }
@@ -162,12 +164,12 @@ struct SearchTabView: View {
                     sourceRow(symbol: "doc.text.magnifyingglass", title: "Files", detail: "Queried live from Spotlight for queries of two or more characters.")
                 }
 
-                Section("Document contents") {
+                Section("Spotlight · Document contents") {
                     Toggle("Search inside selected folders", isOn: Binding(
                         get: { model.scope.active },
                         set: { enabled in model.updateScope { $0.enabled = enabled } }
                     )).disabled(model.scope.roots.isEmpty)
-                    Text("After you pause, Spotlight matches fill unused file rows. Type in: to search only document text. Adding a folder enables search and local excerpts.")
+                    Text("Uses the existing macOS index. Type in: invoice to search document text or name: invoice for filenames. Adding a folder enables local excerpts and fills unused file rows after you pause.")
                         .font(.caption).foregroundStyle(.secondary)
                     ForEach(model.scope.roots, id: \.self) { path in
                         HStack {
@@ -180,6 +182,10 @@ struct SearchTabView: View {
                         }
                     }
                     Button("Add Folder…") { model.chooseFolder() }
+                }
+
+                if let semantic = model.semantic {
+                    SemanticSearchSection(search: semantic)
                 }
 
                 Section("App Search Providers") {

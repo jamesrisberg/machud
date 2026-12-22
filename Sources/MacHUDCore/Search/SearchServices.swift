@@ -13,6 +13,7 @@ import HUDFileSearch
 final class SearchServices {
     let bar: SearchBar
     let control: SearchControl
+    let semantic: SemanticSearch
     private let counts: LaunchCounts
     private let index: AppIndex
     private let performer = SearchPerformer()
@@ -52,7 +53,12 @@ final class SearchServices {
             store.map { ExperimentalLoadouts.offered(in: $0.config).map(\.name) } ?? []
         }, commands: commandsProvider, appSearch: appSearchFactory, files: SpotlightFileSearch())
         let scope: () -> DocumentScope = { [weak store] in store?.config.documentSearch ?? DocumentScope() }
+        let base = Env.configURL(in: environment)?.deletingLastPathComponent()
+            ?? URL.applicationSupportDirectory.appendingPathComponent("MacHUD")
+        let semantic = SemanticSearch(root: base.appendingPathComponent("SemanticSearch"))
+        self.semantic = semantic
         for source in [engines.bar, engines.verb] {
+            source.semantic = semantic
             source.documentScope = scope
             source.content = DocumentSearch(scope: scope)
         }
@@ -79,6 +85,11 @@ final class SearchServices {
         model.perform = { [performer] in performer.perform($0) }
         model.recordLaunch = { counts.record($0) }
         bar = SearchBar(model: model)
+        semantic.openSearch = { [weak bar] in bar?.show(query: "meaning: ") }
+        semantic.invalidated = { [weak bar] in
+            guard let bar, bar.isVisible, bar.model.request.mode == .meaning else { return }
+            bar.model.scopeChanged()
+        }
         control = SearchControl(engine: engines.verb, bar: bar)
         control.saveScope = { [weak store] scope in
             guard let store else { return "Settings unavailable" }
@@ -104,10 +115,13 @@ final class SearchServices {
                 done("Install or update Sift to expand this search")
                 return
             }
-            let original = scope()
+            let semanticGeneration = semantic.generation
+            let original = request.mode == .meaning ? semantic.scope : scope()
+            let currentScope = { request.mode == .meaning ? semantic.scope : scope() }
             let session = bar?.session
             @MainActor func handoff(_ rows: [SearchResult]) {
-                guard let bar, bar.session == session, bar.query == query, scope() == original else {
+                guard let bar, bar.session == session, bar.query == query, currentScope() == original,
+                      request.mode != .meaning || (semantic.generation == semanticGeneration && semantic.availability == "ready") else {
                     done("Search changed")
                     return
                 }
@@ -131,12 +145,16 @@ final class SearchServices {
             }
             guard useSnapshot else { handoff([]); return }
             engines.verb.collect(query, timeout: 2, expanded: true) { rows in
-                guard scope() == original, bar?.session == session, bar?.query == query else {
+                guard currentScope() == original, bar?.session == session, bar?.query == query else {
                     done("Search changed")
                     return
                 }
+                if request.mode == .meaning && (rows.isEmpty || semantic.availability != "ready") {
+                    done("No semantic results to send. Check Settings → Search.")
+                    return
+                }
                 let documents = rows.prefix(FileSearchSnapshot.limit)
-                    .filter { $0.matchedBy == ["content"] }.map { ($0.id, $0.documentVersion) }
+                    .filter { $0.matchedBy == ["content"] || $0.isSemantic }.map { ($0.id, $0.documentVersion) }
                 Task { @MainActor in
                     let valid = await Task.detached(priority: .userInitiated) {
                         documents.allSatisfy { path, version in

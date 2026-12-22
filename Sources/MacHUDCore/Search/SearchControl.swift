@@ -29,7 +29,7 @@ extension SearchBarPresenting {
 @MainActor
 final class SearchControl {
     var saveScope: ((DocumentScope) -> String?)?
-    static let actions = ["sources", "roots", "state", "show", "hide", "query", "snapshot", "copy", "preview", "expand"]
+    static let actions = ["index", "sources", "roots", "state", "show", "hide", "query", "snapshot", "copy", "preview", "expand"]
 
     let engine: SearchEngine
     private(set) weak var bar: SearchBarPresenting?
@@ -51,7 +51,10 @@ final class SearchControl {
     private var state: [String: Any] {
         var response: [String: Any] = ["ok": true, "visible": bar?.isVisible ?? false,
                                         "query": bar?.query ?? "", "preview": bar?.previewVisible ?? false]
-        if let bar, bar.isVisible { response["selectedFile"] = bar.selectedFile }
+        if let bar, bar.isVisible {
+            response["selectedFile"] = bar.selectedFile
+            response["notice"] = (bar as? SearchBar)?.model.searchNotice
+        }
         return response
     }
 
@@ -66,10 +69,20 @@ final class SearchControl {
             ?? Self.actions.first { args[$0] == "1" } ?? "state"
         let mode = args["mode"].flatMap(SearchRequest.Mode.init(rawValue:))
         if args["mode"] != nil && mode == nil {
-            done(["ok": false, "error": "mode must be mixed, name or content"])
+            done(["ok": false, "error": "mode must be mixed, name, content or meaning"])
             return
         }
         switch action {
+        case "index":
+            guard let semantic = engine.semantic else { done(["ok": false, "error": "Semantic search unavailable"]); return }
+            let op = args["op"] ?? "status"
+            if op != "status", let issue = semantic.perform(op, path: args["path"], confirmed: args["confirm"] == "1") {
+                done(["ok": false, "error": issue])
+                return
+            }
+            var reply = semantic.json
+            reply["ok"] = true
+            done(reply)
         case "sources", "roots":
             var scope = engine.documentScope()
             if action == "roots" {
@@ -135,7 +148,8 @@ final class SearchControl {
             var status = "skipped"
             engine.collect(field, files: files, timeout: collectTimeout, status: { status = $0 }) { results in
                 let rows = Self.disclosed(results, args: args)
-                done(["ok": true, "query": text, "content": status, "results": Self.json(rows)])
+                let key = SearchRequest(field).mode == .meaning ? "semantic" : "content"
+                done(["ok": true, "query": text, key: status, "results": Self.json(rows)])
             }
         case "snapshot":
             guard let path = Self.value(args, "path", action: action), !path.isEmpty else {

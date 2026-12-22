@@ -99,6 +99,11 @@ struct SearchResultsView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
+                        if let notice = model.searchNotice {
+                            Text(notice).font(.callout).foregroundStyle(.white.opacity(0.8))
+                                .padding(.horizontal, 14)
+                                .frame(maxWidth: .infinity, minHeight: SearchBarMetrics.rowHeight, alignment: .leading)
+                        }
                         ForEach(Array(model.results.enumerated()), id: \.element.key) { index, result in
                             SearchRowView(result: result, index: index, selected: index == model.selection,
                                           canExpand: result.kind == .file && model.canExpand(), query: model.request.text)

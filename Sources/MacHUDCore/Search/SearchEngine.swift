@@ -11,6 +11,7 @@ final class SearchEngine {
     private let commands: () -> [CommandEntry]
     let appSearch: AppSearchSource?
     let files: FileSearching?
+    var semantic: SemanticSearch?
     var content: FileSearching?
     var documentScope: () -> DocumentScope = { DocumentScope() }
     var contentEnabled: Bool {
@@ -66,6 +67,14 @@ final class SearchEngine {
                  done: @escaping ([SearchResult]) -> Void) {
         let request = SearchRequest(query)
         let text = request.text
+        if request.mode == .meaning {
+            guard includeFiles, let semantic else { status?("disabled"); done([]); return }
+            _ = semantic.search(text, limit: expanded ? 101 : SearchRanking.maxFiles, timeout: timeout) { rows, state in
+                status?(state)
+                done(rows)
+            }
+            return
+        }
         let mixed = !expanded && request.mode == .mixed
         let ranked = mixed ? immediate(text) : []
         let expectedApps = mixed && !Self.isEmpty(text) ? (appSearch?.providerIDs ?? []) : []

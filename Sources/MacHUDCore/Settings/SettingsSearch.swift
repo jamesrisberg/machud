@@ -67,8 +67,9 @@ struct SettingsSearchIndex: Equatable {
             pageID: SearchTabModel.tabID, pageTitle: "Search",
             pageSymbol: "magnifyingglass", targetKey: nil,
             title: "Search", subtitle: "Search Bar & Sources",
-            help: "Search bar activation, built-in sources, app search providers, and palette commands.",
-            keywords: ["search", "spotlight", "palette", "launcher", "command palette"]
+            help: "Search bar shortcuts, document folders, experimental semantic search, app providers and commands.",
+            keywords: ["search", "spotlight", "palette", "launcher", "command palette", "semantic search",
+                       "meaning", "DigUp", "model", "indexing", "document contents", "experimental"]
         ))
         if hasLoadouts {
             items.append(SettingsSearchItem(

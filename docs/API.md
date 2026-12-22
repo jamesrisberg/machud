@@ -352,6 +352,7 @@ before a row runs.
 | `search query` | `text=`, optional `mode=`, `files=0`, `excerpts=1` | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
 | `search preview` / `search copy` | `id=` (optional expected path) | toggle Quick Look or copy the selected file URL in the visible bar. A stale selection fails. State includes `selectedFile` when selected and `preview` |
 | `search expand` | `id=` (optional) | hand off the visible query to Sift, launching it on demand when supported |
+| `search index` | optional `op=`, `path=`, `confirm=1` | [Experimental semantic search](#experimental-semantic-search) status and controls |
 | `search sources` / `search roots` | | Returns `enabled`, canonical folder paths in `roots` and currently ineligible folders in `unavailable` |
 | `search roots` | One of `add=/absolute/path`, `remove=/canonical/path`, `enabled=0` or `enabled=1` | Adding a readable local folder enables document search. Disabling retains the list. Removing the last folder stops document search |
 | `search snapshot` | `path=<png>`, optional `query=` (defaults to the bar), `mode=`, `excerpts=1` | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
@@ -372,20 +373,21 @@ machud search query mode=name text='in: progress'
 | --- | --- | --- |
 | None or `mixed:` | `mixed` | The usual launcher, including running apps, plus document text once the filename lookup finishes and typing pauses for 300 ms (at least three characters) |
 | `name:` | `name` | Home-folder filenames only, at least two characters |
-| `in:` | `content` | Indexed text in enabled folders only, at least one character |
+| `in:` | `content` | Spotlight text in enabled folders only, at least one character |
+| `meaning:` | `meaning` | [Experimental semantic search](#experimental-semantic-search) in separately chosen folders |
 
 An explicit mode treats the supplied text literally, including leading prefixes. The file-only
 modes skip app providers and reject `files=0`. Ordinary mixed queries still go to running
 search providers. In mixed results, names take priority and content fills unused file slots.
 One path can match both. Moving to a file pins its selection while results arrive.
 
-File rows have `matchedBy` containing `name`, `content` or both. By default the socket and
+Spotlight file rows have `matchedBy` containing `name`, `content` or both. By default the socket and
 offscreen PNG omit passages and page numbers. With `excerpts=1` a verified match can add
 `excerpt` and a one-based PDF `location.page`. The bar shows local excerpts automatically.
 MacHUD looks for a literal occurrence in the first MiB of UTF-8 text, Markdown, CSV or log
 files and the first 24 pages of unlocked PDFs up to 16 MiB. Spotlight may match terms
 separately or return paths for other formats. An indexed hit alone does not verify a phrase.
-Scanned pages require existing indexed text. MacHUD does no OCR or background indexing.
+Scanned pages require existing indexed text. Spotlight mode performs no OCR or background indexing.
 
 The `content` field of `search query` is `skipped`, `complete`, `timeout`, `unavailable` or
 `changed` (scope changed). A timeout can include partial results. A completed query with no
@@ -393,6 +395,58 @@ hits cannot distinguish an unindexed folder from a folder with no matches. Folde
 checks local readability, not index coverage. Document search excludes hidden paths,
 `~/Library`, app contents, `node_modules`, links out of scope and undownloaded placeholders.
 A failed configuration load or save suspends document access until a valid configuration loads.
+
+### Experimental semantic search
+
+Semantic Search starts off and requires Apple silicon. In **Settings → Search → Experimental**,
+turn on **Semantic Search**, choose **Download · 874 MB**, then **Add Folder…** and
+**Build Index**. The download and indexing are separate actions. The first query can take
+several seconds. **Try Semantic Search** opens the bar with `meaning:` ready for a description.
+
+Try `meaning: payment failed` for a screenshot of a declined transaction. Press ⌘Y to check
+a possible match. Related results can be wrong even when they look convincing. A single
+token containing digits, such as `INV-4824`, uses exact keyword matching against the name
+or returned text. Use `name:` for filenames and `in:` for Spotlight document text.
+
+MacHUD runs [DigUp](https://github.com/ARahim3/DigUp/releases/tag/v0.6.2) locally on
+selected folders. Supported inputs include documents, screenshots, images, audio and video.
+The private index contains file paths, extracted text and vectors. Select only folders you
+want processed. **Refresh Index** picks up changes. Pausing stops work until you resume.
+Turning the feature off keeps the model and index. Removing a folder clears the shared
+index, so build it again for remaining folders. Deleting the index or removing the model
+leaves source files alone.
+
+```sh
+machud search index
+machud search index op=enable
+machud search index op=download
+# Wait for installed=true before starting a build.
+machud search index op=add path="$HOME/Documents/Receipts"
+machud search index op=refresh
+# Wait for status=ready before querying.
+machud search query mode=meaning text='payment failed'
+```
+
+| `search index op=` | Effect |
+| --- | --- |
+| `status` (default) | Read state without starting a helper |
+| `enable`, `disable` | Set consent. Disabling cancels a download and stops active work |
+| `download`, `cancel` | Fetch and verify the helper and model, or cancel the active transfer |
+| `add`, `remove` | Set `path=` to an absolute local folder. Use its canonical path for removal. Roots must be disjoint. Removing a root deletes the shared index |
+| `refresh`, `pause`, `resume` | Build or update the index, stop a build, or continue it |
+| `rebuild`, `purge`, `uninstall` | Require `confirm=1`. Rebuild replaces the index, purge deletes it, uninstall also removes the helper and model and disables search |
+
+Poll `search index` while `work` is present. Acceptance of a long operation does not
+guarantee completion. Check `error` and `removalPending`. Responses include `supported`,
+`enabled`, `installed`, `roots`, `paused`, `running`, `warm`, `downloadBytes`, `indexBytes`,
+`files`, `indexed`, optional fractional `progress` and last successful `updated` (Unix seconds).
+The `status` field is `unsupported`, `disabled`, `busy`, `download`, `folders`, `unindexed`,
+`paused` or `ready`.
+
+A `meaning:` query skips all ordinary providers. The `semantic` field reports a setup state,
+`complete`, `empty`, `warming`, `timeout`, `changed` or `unavailable`. Retry `warming` after
+the two-second socket budget expires. Rows identify `meaning` or `identifier` in `matchedBy`.
+No excerpt is exposed even with `excerpts=1`.
 
 ### Search rows
 

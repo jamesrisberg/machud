@@ -35,6 +35,11 @@ apps that make up the rest of the HUD:
   Choose local folders in **Settings → Search** to fill spare file rows with matches inside documents.
   Use `in: invoice` for contents only or `name: invoice` for filenames. **⌘Y** previews a file,
   **⌘C** copies it and **⌘O** expands the search in Sift.
+- **[Experimental semantic search](docs/API.md#experimental-semantic-search)** is off by default.
+  On Apple silicon, go to **Settings → Search → Experimental**, turn on **Semantic Search**
+  and choose **Download · 874 MB**. Use **Add Folder…** and **Build Index**, then try
+  `meaning: payment failed` to find a screenshot of a declined transaction. Use **Refresh Index**
+  after files change. Only `meaning:` uses this local index. Matches can be approximate.
 - **Widgets**: glass tiles on the desktop that any sibling can serve (widgetHUD's clock and weather,
   calHUD's calendar, serversHUD's running dev servers, Stash's latest clips), placed on a grid, under your windows until **⌃⌥W** raises them.
 - **Parking**: tuck windows off an edge behind a hover orb.

@@ -209,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         displayReapply?.cancel()
+        search?.semantic.shutdown()
         voice?.stop()
         // Step 10 of contract 0.6: release active holds and unregister all app shortcuts BEFORE
         // withdrawing host.json so sibling apps cleanly take their defaults back.
@@ -388,6 +389,7 @@ extension AppDelegate {
         search.registerControl(control)
         let tab = machud.settingsWindow.model.searchTab
         tab?.saveScope = search.control.saveScope
+        tab?.semantic = search.semantic
         var lastScope = store.config.documentSearch
         let previousScopeChange = store.onChange
         store.onChange = { [weak store, weak search, weak tab] in

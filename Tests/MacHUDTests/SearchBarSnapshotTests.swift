@@ -32,6 +32,30 @@ final class SearchBarSnapshotTests: XCTestCase {
                                     to: directory.appendingPathComponent("search-\(name).png"))
     }
 
+    func testSemanticSetupInSearchSettings() throws {
+        guard SemanticSearch.supported else { throw XCTSkip("Requires Apple silicon") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let search = SemanticSearch(root: root.resolvingSymlinksInPath())
+        XCTAssertNil(search.perform("enable"))
+        let controller = SettingsWindowController()
+        let tab = SearchTabModel(config: { .defaults }, sources: { [] })
+        tab.semantic = search
+        controller.model.searchTab = tab
+        controller.model.selection = SearchTabModel.tabID
+        controller.model.searchQuery = "semantic"
+        XCTAssertEqual(controller.model.searchResults.first?.pageID, SearchTabModel.tabID)
+        controller.model.searchQuery = ""
+        let size = CGSize(width: 940, height: 1510)
+        let rep = try XCTUnwrap(LoadoutsSnapshot.render(controller.model, size: size))
+        XCTAssertEqual(rep.size, size)
+        if let directory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                .write(to: directory.appendingPathComponent("search-settings.png"))
+        }
+    }
+
     func testDocumentMatches() throws {
         var pdf = FileHit(path: "/Invoices/April.pdf", name: "April.pdf")
         pdf.evidence = DocumentExcerpt(text: "Payment received for invoice INV-4815 on April 18.", page: 3)

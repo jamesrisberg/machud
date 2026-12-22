@@ -18,6 +18,7 @@ final class SearchModel: ObservableObject {
 
     @Published private(set) var mode: Mode = .search
     @Published private(set) var query = ""
+    @Published private(set) var searchNotice: String?
     @Published private(set) var inputText = ""
     @Published private(set) var results: [SearchResult] = []
     @Published private(set) var selection = 0
@@ -62,13 +63,18 @@ final class SearchModel: ObservableObject {
     }
 
     func validTarget(_ row: SearchResult) -> Bool {
-        !row.matchedBy.contains("content") || (engine.documentScope().allows(row.id) &&
+        if row.isSemantic {
+            guard let semantic = engine.semantic, semantic.availability == "ready" else { return false }
+            return row.documentVersion != nil && semantic.scope.allows(row.id) && row.documentVersion == DocumentVersion.at(row.id)
+        }
+        return !row.matchedBy.contains("content") || (engine.documentScope().allows(row.id) &&
             (row.documentVersion == nil || row.documentVersion == DocumentVersion.at(row.id)))
     }
 
     var request: SearchRequest { SearchRequest(query) }
 
     private func clearDocuments() {
+        searchNotice = nil
         documentTask?.cancel()
         documentTask = nil
         documentHits = []
@@ -105,7 +111,7 @@ final class SearchModel: ObservableObject {
     /// Effective number of rows below the top bar for window sizing.
     var displayRowCount: Int {
         switch mode {
-        case .search: return results.count
+        case .search: return searchNotice == nil ? results.count : 1
         case .input, .confirm: return 1
         }
     }
@@ -127,6 +133,35 @@ final class SearchModel: ObservableObject {
         generation += 1
         fileTask?.cancel()
         fileTask = nil
+        if request.mode == .meaning {
+            immediate = []
+            appHitsOrder = []
+            appHitsByProvider = [:]
+            fileHits = []
+            results = []
+            selection = 0
+            let state = engine.semantic?.availability ?? "disabled"
+            searchNotice = state != "ready" ? SemanticSearch.hint(state) :
+                text.isEmpty ? "Describe a file, for example “payment failed”." : "Searching local files…"
+            onResultsChange()
+            guard state == "ready", !text.isEmpty else { return }
+            let current = generation
+            schedule(0.3) { [weak self] in
+                guard let self, self.generation == current, let semantic = self.engine.semantic else { return }
+                if !SemanticSearch.isIdentifier(text), !semantic.encoderReady {
+                    self.searchNotice = SemanticSearch.hint("warming")
+                }
+                self.documentTask = semantic.search(text, limit: SearchRanking.maxFiles, timeout: 35) { [weak self] rows, status in
+                    guard let self, self.generation == current else { return }
+                    self.results = rows
+                    self.selection = rows.firstIndex { $0.id == self.restorePath } ?? 0
+                    self.searchNotice = rows.isEmpty ? SemanticSearch.hint(status) : nil
+                    self.documentTask = nil
+                    self.onResultsChange()
+                }
+            }
+            return
+        }
         guard !SearchEngine.isEmpty(text) else {
             immediate = []
             appHitsOrder = []

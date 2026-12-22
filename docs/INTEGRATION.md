@@ -183,6 +183,24 @@ each running app's `hotkeys` event before reading `state`/`hello`. Isolated inst
 so they do not take over the live family apps' shortcuts. Running apps that declare `search` in
 their manifest answer the `search` verb with rows MacHUD merges into the search bar.
 
+## Local semantic search
+
+[Semantic search](API.md#experimental-semantic-search) uses a private copy of the
+[DigUp 0.6.2 helper](https://github.com/ARahim3/DigUp/releases/tag/v0.6.2) and
+[EmbeddingGemma 2 Q8_0 weights](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/bfcd298762cc34d0357ece5ebdd31791a3a374d8).
+[SemanticAssets](../Sources/MacHUDCore/Search/SemanticAssets.swift) pins SHA-256 digests,
+sizes and developer identity. The explicit download checks the disk image, assesses the
+app with Gatekeeper, checks the helper signature and copies the helper and notices.
+It verifies both model files before installing the directory. Each worker launch
+rechecks the helper digest.
+
+Settings, model files and the derived index live in
+`~/Library/Application Support/MacHUD/SemanticSearch` or a separate `SemanticSearch`
+directory beside `MACHUD_CONFIG` for isolated instances. MacHUD passes explicit roots,
+index and model paths to a child over local process arguments and sends queries over
+private pipes. Indexing runs on request. Search starts on demand and releases the
+encoder after 60 idle seconds. A separate DigUp installation is independent.
+
 ## Continuing a search in Sift
 
 On explicit expansion (⌘O or `search expand`), MacHUD checks the discovered Sift browser
@@ -190,7 +208,7 @@ panel for the appropriate action and sends it through the supervisor. Sift may l
 Both actions use the `action` verb with `name=`, `q=` and an optional `selected=` path.
 
 - `find` opens a live home-folder filename search using the shared HUDFileSearch predicate.
-- `findResults` opens an ordered snapshot for content-only queries and mixed queries eligible
+- `findResults` opens an ordered snapshot for semantic queries, content-only queries and mixed queries eligible
   for document search. MacHUD collects a larger file-only result set and passes `snapshot=`
   as the JSON string encoded by `FileSearchSnapshot` (version 1, `paths`, `truncated`, at most
   100 distinct absolute paths and 256 KiB). It sends no passages or document bytes. Sift

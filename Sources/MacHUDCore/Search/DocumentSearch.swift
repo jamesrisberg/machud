@@ -3,17 +3,20 @@ import HUDFileSearch
 import PDFKit
 
 struct SearchRequest {
-    enum Mode: String { case mixed, name, content }
+    enum Mode: String { case mixed, name, content, meaning }
     let mode: Mode
     let text: String
-    var searchesNames: Bool { mode != .content }
-    var searchesContent: Bool { mode != .name && text.count >= (mode == .mixed ? 3 : 1) }
+    var searchesNames: Bool { mode == .mixed || mode == .name }
+    var searchesContent: Bool { (mode == .mixed || mode == .content) && text.count >= (mode == .mixed ? 3 : 1) }
 
-    func snapshot(active: Bool) -> Bool { mode == .content || (searchesContent && active) }
+    func snapshot(active: Bool) -> Bool { mode == .meaning || mode == .content || (searchesContent && active) }
 
     init(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("mixed:") {
+        if trimmed.hasPrefix("meaning:") {
+            mode = .meaning
+            text = trimmed.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if trimmed.hasPrefix("mixed:") {
             mode = .mixed
             text = trimmed.dropFirst(6).trimmingCharacters(in: .whitespacesAndNewlines)
         } else if let prefix = ["in:", "name:"].first(where: { trimmed.hasPrefix($0) }) {
@@ -29,6 +32,7 @@ struct SearchRequest {
         switch mode {
         case .name: "name: " + text
         case .content: "in: " + text
+        case .meaning: "meaning: " + text
         case .mixed: "mixed: " + text
         case nil: text
         }

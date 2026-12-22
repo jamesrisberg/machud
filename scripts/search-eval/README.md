@@ -29,6 +29,14 @@ discovery and sockets. It signs a disposable copy of Sift with a unique socket a
 preview, offscreen rendering, both handoffs and loss of access on removal or a malformed
 settings file. It needs a GUI session. It leaves the system clipboard and global shortcuts alone.
 
+## Local semantic search integration
+
+On Apple silicon with MacHUD built, `python3 scripts/search-eval/semantic-smoke.py --download`
+explicitly downloads the 874 MB helper and model. The test exports synthetic fixtures,
+uses a private config and socket, pauses and resumes indexing, checks a screenshot and
+a literal ID, then tests revocation and removal against the original bytes. It deletes
+the temporary directory on exit. No existing DigUp installation is needed.
+
 ## Offline comparison
 
 ```sh

@@ -85,6 +85,7 @@ struct SearchResult: Equatable, Identifiable {
     var matchedBy: [String] = []
     var excerpt: DocumentExcerpt?
     var documentVersion: DocumentVersion?
+    var isSemantic: Bool { matchedBy.contains("meaning") || matchedBy.contains("identifier") }
 
     /// Unique across kinds.
     var key: String { "\(kind.rawValue):\(id)" }
