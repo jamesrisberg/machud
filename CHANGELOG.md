@@ -6,6 +6,9 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+### Added
+- Search for files by typing parts of their names in any order, including across punctuation.
+
 ### Fixed
 - On macOS 27.3, requesting window control opens System & App Protection Override and
   explains how to add MacHUD. The Permissions menu and setup guide show whether MacHUD

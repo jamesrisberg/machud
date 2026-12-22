@@ -1,3 +1,4 @@
+import HUDFileSearch
 import Foundation
 
 /// How well a typed query matches a name, from 0 to 1000; nil when it does not match.
@@ -25,7 +26,7 @@ enum FuzzyMatch {
         let words = Self.words(candidate)
         if let i = words.firstIndex(where: { $0.hasPrefix(q) }) { return wordPrefix - min(tierGap / 2, i * 10) }
         if q.count >= 2, String(words.compactMap(\.first)).hasPrefix(q) { return initials }
-        let tokens = q.split(whereSeparator: { $0 == " " }).map(String.init)
+        let tokens = FileNameQuery.terms(q)
         if tokens.count > 1 {
             guard tokens.allSatisfy({ t in words.contains { $0.hasPrefix(t) } || c.contains(t) }) else { return nil }
             return tokens.allSatisfy { t in words.contains { $0.hasPrefix(t) } } ? allWords : substring - tierGap / 2

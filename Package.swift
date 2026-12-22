@@ -17,7 +17,7 @@ let package = Package(
         // Everything except the process entry point, so tests and other targets can link it.
         .target(
             name: "MacHUDCore",
-            dependencies: [.product(name: "HUDKit", package: "hudkit"), .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: [.product(name: "HUDFileSearch", package: "hudkit"), .product(name: "HUDKit", package: "hudkit"), .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/MacHUDCore"
         ),
         .executableTarget(

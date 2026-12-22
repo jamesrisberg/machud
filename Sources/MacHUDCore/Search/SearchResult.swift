@@ -244,18 +244,24 @@ enum SearchRanking {
         }
     }
 
-    /// Files you have opened before the ones you never have (a build's or a package's), then
-    /// the best name match; Spotlight's order (most recently used) between equals. A file whose
-    /// name does not match the query (Spotlight matches more loosely) is left out.
+    /// Rank the gathered window before applying the candidate or visible limit.
+    static func orderedFiles(_ hits: [FileHit], query: String) -> [FileHit] {
+        hits.compactMap { hit in FuzzyMatch.score(query, hit.name).map { (hit, $0) } }
+            .sorted { lhs, rhs in
+                let a = lhs.0, b = rhs.0
+                if (a.lastUsed == nil) != (b.lastUsed == nil) { return a.lastUsed != nil }
+                if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                if let x = a.lastUsed, let y = b.lastUsed, x != y { return x > y }
+                return a.path < b.path
+            }.map(\.0)
+    }
+
     static func files(_ hits: [FileHit], query: String, home: String = NSHomeDirectory()) -> [SearchResult] {
-        let rows = hits.compactMap { hit in
-            FuzzyMatch.score(query, hit.name).map {
-                SearchResult(kind: .file, id: hit.path, title: hit.name,
-                             subtitle: abbreviate((hit.path as NSString).deletingLastPathComponent, home: home), score: $0)
-            }
+        orderedFiles(hits, query: query).map { hit in
+            SearchResult(kind: .file, id: hit.path, title: hit.name,
+                         subtitle: abbreviate((hit.path as NSString).deletingLastPathComponent, home: home),
+                         score: FuzzyMatch.score(query, hit.name) ?? 0)
         }
-        let opened = Set(hits.filter { $0.lastUsed != nil }.map(\.path))
-        return ranked(rows.filter { opened.contains($0.id) }) + ranked(rows.filter { !opened.contains($0.id) })
     }
 
     static func merge(_ ranked: [SearchResult], files: [SearchResult]) -> [SearchResult] {

@@ -1,3 +1,4 @@
+import HUDFileSearch
 import Foundation
 
 /// A search in progress that can be stopped; a stopped one never calls back.
@@ -13,7 +14,7 @@ protocol FileSearching: AnyObject {
     func search(_ query: String, limit: Int, completion: @escaping ([FileHit]) -> Void) -> SearchCancellable
 }
 
-/// Spotlight (`NSMetadataQuery`) over the home folder, by display name, most recently used
+/// Spotlight (`NSMetadataQuery`) over the home folder, by filename, most recently used
 /// first. Leaves out apps (the bar lists those itself), anything under ~/Library (mail, caches),
 /// hidden files and folders, and packages' `node_modules`. Answers once Spotlight has gathered
 /// its matches, once it has plenty, or after `timeout` with whatever it has by then.
@@ -29,25 +30,18 @@ final class SpotlightFileSearch: FileSearching {
         return task
     }
 
-    /// A `LIKE` pattern matching `query` anywhere: its own `*`, `?` and `\` are literal.
-    nonisolated static func pattern(_ query: String) -> String {
-        var escaped = ""
-        for ch in query {
-            if ch == "*" || ch == "?" || ch == "\\" { escaped.append("\\") }
-            escaped.append(ch)
-        }
-        return "*\(escaped)*"
+    nonisolated static func predicate(_ text: String) -> NSPredicate {
+        FileNameQuery.launcherPredicate(text)
     }
 
-    /// Whether a file Spotlight found belongs in the bar.
     nonisolated static func keeps(_ path: String, home: String = NSHomeDirectory()) -> Bool {
-        if path.hasPrefix(home + "/Library/") { return false }
-        return !path.contains("/.") && !path.contains("/node_modules/")
+        FileNameQuery.includes(path, home: home)
     }
 
     @MainActor
     final class Query: SearchCancellable {
         private let query = NSMetadataQuery()
+        private let text: String
         private let limit: Int
         private let timeout: TimeInterval
         private var completion: (([FileHit]) -> Void)?
@@ -58,9 +52,8 @@ final class SpotlightFileSearch: FileSearching {
             self.limit = limit
             self.timeout = timeout
             self.completion = completion
-            query.predicate = NSPredicate(format: "%K LIKE[cd] %@ AND NOT (%K == %@)",
-                                          NSMetadataItemDisplayNameKey, SpotlightFileSearch.pattern(text),
-                                          "kMDItemContentType", "com.apple.application-bundle")
+            self.text = text
+            query.predicate = SpotlightFileSearch.predicate(text)
             query.searchScopes = [NSMetadataQueryUserHomeScope]
             query.sortDescriptors = [NSSortDescriptor(key: "kMDItemLastUsedDate", ascending: false)]
             query.notificationBatchingInterval = 0.1
@@ -96,10 +89,9 @@ final class SpotlightFileSearch: FileSearching {
                 // The file's name, extension included (the display name may hide it).
                 hits.append(FileHit(path: path, name: (path as NSString).lastPathComponent,
                                     lastUsed: item.value(forAttribute: "kMDItemLastUsedDate") as? Date))
-                if hits.count == limit { break }
             }
             stop()
-            completion(hits)
+            completion(Array(SearchRanking.orderedFiles(hits, query: text).prefix(limit)))
         }
 
         func cancel() { stop() }
