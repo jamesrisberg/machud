@@ -74,6 +74,26 @@ final class SearchServices {
         model.recordLaunch = { counts.record($0) }
         bar = SearchBar(model: model)
         control = SearchControl(engine: engines.verb, bar: bar)
+        let sift = "xyz.machud.sift"
+        let supports: (String) -> Bool = { [weak externals] verb in
+            externals?.apps.first { $0.id == sift }?.manifest.panel(id: "browser")?.verbs.contains(verb) == true
+        }
+        model.canExpand = { supports("find") }
+        bar.expand = { [weak bar, weak performer] query, path in
+            guard supports("find"), let send = performer?.sendAppRequest else {
+                return "Install or update Sift to expand this search"
+            }
+            var args = ["name": "find", "q": query]
+            args["selected"] = path
+            bar?.hide()
+            send(sift, HUDCommand.Request(verb: "action", args: args)) { [weak bar] reply in
+                if let error = AppSearchClient.problem(in: reply) {
+                    if let bar, !bar.isVisible, bar.query == query { bar.show(query: query) }
+                    Toast.show("Could not open Sift", detail: error, seconds: 4)
+                }
+            }
+            return nil
+        }
         self.counts = counts
         self.index = index
         alfred = Self.alfredDatabase(environment: environment)

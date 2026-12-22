@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import HUDKit
 
 /// MacHUD's search bar: a keyable glass panel centred on the screen with the pointer, its text
@@ -12,11 +13,21 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
     private var window: SearchPanelWindow?
     private var content: SearchBarContentView?
     /// The top edge stays put as the rows come and go.
+    private let preview = SearchPreview()
+    var pasteboard: () -> NSPasteboard = { .general }
+    var expand: (String, String?) -> String? = { _, _ in "Sift is unavailable" }
     private var top: CGFloat = 0
 
     init(model: SearchModel) {
         self.model = model
         super.init()
+        model.fileAction = { [weak self] action in self?.performFileAction(action) }
+        model.closePreview = { [weak self] in self?.preview.close() ?? false }
+        model.refreshPreview = { [weak self] in
+            guard let self, self.preview.isVisible else { return }
+            if self.model.selected?.kind == .file { _ = self.showPreview() }
+            else { _ = self.preview.close() }
+        }
         model.onHide = { [weak self] in self?.hide() }
         model.onResultsChange = { [weak self] in self?.fitHeight() }
         model.onModeChange = { [weak self] in self?.syncFieldForMode() }
@@ -94,6 +105,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         w.identifier = NSUserInterfaceItemIdentifier("machud.search")
         w.isMovableByWindowBackground = false
         w.delegate = self
+        w.onEdit = { [weak self] in self?.model.resumeTyping() }
         w.onCommand = { [weak self] command in self?.model.handle(command) ?? false }
         let glass = HUDGlassView(frame: CGRect(origin: .zero, size: size), style: .panel)
         glass.autoresizingMask = [.width, .height]
@@ -145,6 +157,40 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         }
     }
 
+    var selectedFile: String? { model.selected.flatMap { $0.kind == .file ? $0.id : nil } }
+    var previewVisible: Bool { preview.isVisible }
+
+    static func copyFile(_ url: URL, to board: NSPasteboard) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        board.clearContents()
+        return board.writeObjects([url as NSURL])
+    }
+
+    func performFileAction(_ action: SearchFileAction) -> String? {
+        guard isVisible, model.mode == .search else { return "Open the search bar first" }
+        if action == .expand {
+            guard !SearchEngine.isEmpty(query) else { return "Enter a search first" }
+            return expand(query, selectedFile)
+        }
+        guard let path = selectedFile else { return "Select a file first" }
+        if action == .copy {
+            guard Self.copyFile(URL(filePath: path), to: pasteboard()) else { return "Could not copy the file" }
+            Toast.show("File copied", seconds: 1)
+            return nil
+        }
+        return preview.close() ? nil : showPreview()
+    }
+
+    private func showPreview() -> String? {
+        guard let window, let path = selectedFile, FileManager.default.fileExists(atPath: path) else {
+            _ = preview.close()
+            return "File unavailable"
+        }
+        model.pinSelection()
+        preview.show(URL(filePath: path), beside: window)
+        return nil
+    }
+
     // MARK: Snapshot
 
     func writeSnapshot(to url: URL, query: String, results: [SearchResult]) throws {
@@ -156,13 +202,17 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
 /// bar before the text field sees them, unless an input method is composing; every other key
 /// edits the field.
 final class SearchPanelWindow: HUDPanelWindow {
+    var onEdit: (() -> Void)?
     var onCommand: ((SearchCommand) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let field = (firstResponder as? NSTextView)?.delegate as? NSTextField,
+           field.bounds.contains(field.convert(event.locationInWindow, from: nil)) { onEdit?() }
         if event.type == .keyDown,
            let command = SearchKeys.command(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
                                             modifiers: event.modifierFlags,
-                                            composing: (firstResponder as? NSTextView)?.hasMarkedText() ?? false),
+                                            composing: (firstResponder as? NSTextView)?.hasMarkedText() ?? false,
+                                            selectedText: ((firstResponder as? NSTextView)?.selectedRange.length ?? 0) > 0),
            onCommand?(command) == true {
             return
         }

@@ -51,6 +51,19 @@ final class SearchModel: ObservableObject {
     /// The selection was moved by hand since the last keystroke: it then stays on its row as
     /// replies arrive; otherwise it stays on the top row, the best match.
     private var chosen = false
+    private var navigated = false
+    var fileAction: (SearchFileAction) -> String? = { _ in "File action unavailable" }
+    var closePreview: () -> Bool = { false }
+    var refreshPreview: () -> Void = {}
+    var canExpand: () -> Bool = { false }
+    var reportError: (String) -> Void = { Toast.show($0, seconds: 3) }
+
+    func resumeTyping() {
+        navigated = false
+        _ = closePreview()
+    }
+
+    func pinSelection() { chosen = true }
     /// True when opened directly into `.input`/`.confirm` via a bound shortcut (Escape hides
     /// immediately instead of returning to `.search`).
     private var openedDirectly = false
@@ -75,6 +88,7 @@ final class SearchModel: ObservableObject {
             openedDirectly = false
             onModeChange()
         }
+        resumeTyping()
         query = text
         chosen = false
         generation += 1
@@ -165,24 +179,33 @@ final class SearchModel: ObservableObject {
                                       files: SearchRanking.files(fileHits, query: query))
         let kept = keepSelection && chosen ? key.flatMap { k in results.firstIndex { $0.key == k } } : nil
         selection = kept ?? 0
+        refreshPreview()
         onResultsChange()
     }
 
-    /// Handles one of the bar's keys; true when it was the bar's (always, for these keys).
+    /// Return false to pass typing and editing shortcuts to the field editor.
     @discardableResult
     func handle(_ command: SearchCommand) -> Bool {
         switch mode {
         case .search:
             switch command {
+            case .file(let action):
+                if action == .space && !navigated { return false }
+                if action == .expand {
+                    guard !SearchEngine.isEmpty(query) else { return false }
+                } else if selected?.kind != .file { return false }
+                if let error = fileAction(action == .space ? .preview : action) { reportError(error) }
             case .move(let delta):
                 selection = results.isEmpty ? 0 : min(max(0, selection + delta), results.count - 1)
                 chosen = true
+                navigated = true
+                refreshPreview()
             case .run(let modifier):
                 run(row: selection, modifier)
             case .runRow(let row):
                 run(row: row, .plain)
             case .close:
-                onHide()
+                if !closePreview() { onHide() }
             }
         case .input(let target, _):
             switch command {
@@ -197,6 +220,7 @@ final class SearchModel: ObservableObject {
                 }
             case .close:
                 backOutOrHide()
+            case .file: return false
             case .move, .runRow:
                 break
             }
@@ -206,6 +230,7 @@ final class SearchModel: ObservableObject {
                 executeAndHide(.runCommand(appID: target.appID, command: target.command, input: input))
             case .close:
                 backOutOrHide()
+            case .file: return false
             case .move, .runRow:
                 break
             }
@@ -277,6 +302,7 @@ final class SearchModel: ObservableObject {
 
     /// Stops any search still out (the bar closed) and drops cached async results.
     func stop() {
+        resumeTyping()
         generation += 1
         fileTask?.cancel()
         fileTask = nil

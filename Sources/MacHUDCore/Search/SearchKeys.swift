@@ -6,8 +6,11 @@ enum SearchModifier: Equatable {
     case plain, option, shift, command
 }
 
+enum SearchFileAction: String { case space, preview, copy, expand }
+
 /// A key the bar handles itself; every other key goes to the text field.
 enum SearchCommand: Equatable {
+    case file(SearchFileAction)
     case move(Int)
     case run(SearchModifier)
     /// ⌘1–⌘9: run that row (0-based).
@@ -40,10 +43,19 @@ enum SearchKeys {
     /// method is `composing` (the field editor has marked text) every key is the field's:
     /// Return commits the text, Esc cancels it, the arrows pick a candidate.
     static func command(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags,
-                        composing: Bool = false) -> SearchCommand? {
+                        composing: Bool = false, selectedText: Bool = false) -> SearchCommand? {
         guard !composing else { return nil }
         let mods = modifiers.intersection([.command, .option, .shift, .control])
+        if mods == .command {
+            switch characters?.lowercased() {
+            case "c" where !selectedText: return .file(.copy)
+            case "o": return .file(.expand)
+            case "y": return .file(.preview)
+            default: break
+            }
+        }
         switch keyCode {
+        case 49 where mods.isEmpty: return .file(.space)
         case returnKey, enter:
             if mods.contains(.command) { return .run(.command) }
             if mods.contains(.option) { return .run(.option) }

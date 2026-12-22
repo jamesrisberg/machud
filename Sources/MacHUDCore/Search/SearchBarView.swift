@@ -100,7 +100,7 @@ struct SearchResultsView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(Array(model.results.enumerated()), id: \.element.key) { index, result in
-                            SearchRowView(result: result, index: index, selected: index == model.selection)
+                            SearchRowView(result: result, index: index, selected: index == model.selection, canExpand: model.canExpand())
                                 .id(result.key)
                                 .contentShape(Rectangle())
                                 .onTapGesture { model.run(row: index, .plain) }
@@ -171,13 +171,14 @@ struct SearchRowView: View {
     let result: SearchResult
     let index: Int
     let selected: Bool
+    var canExpand = false
 
     /// The selected row says what its modifier keys do.
     private var subtitle: String {
         guard selected else { return result.subtitle }
         switch result.kind {
         case .loadout: return "⏎ Apply   ⌥⏎ Preview   ⇧⏎ Clear + Apply"
-        case .file: return "\(result.subtitle)   ·   ⌘⏎ Reveal in Finder"
+        case .file: return "⌘Y Preview   ⌘C Copy   ⌘⏎ Reveal" + (canExpand ? "   ⌘O Sift" : "") + "   ·   " + result.subtitle
         case .command:
             if result.commandTarget?.command.input != nil {
                 return "\(result.subtitle)   ·   ⏎ Enter argument"

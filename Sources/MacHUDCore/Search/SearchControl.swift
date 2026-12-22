@@ -7,9 +7,18 @@ protocol SearchBarPresenting: AnyObject {
     var isVisible: Bool { get }
     var query: String { get }
     func show(query: String?)
+    var selectedFile: String? { get }
+    var previewVisible: Bool { get }
+    func performFileAction(_ action: SearchFileAction) -> String?
     func hide()
     /// Renders the bar showing `results` for `query` to a PNG, offscreen.
     func writeSnapshot(to url: URL, query: String, results: [SearchResult]) throws
+}
+
+extension SearchBarPresenting {
+    var selectedFile: String? { nil }
+    var previewVisible: Bool { false }
+    func performFileAction(_ action: SearchFileAction) -> String? { "File actions unavailable" }
 }
 
 /// The `search` verb: `search [state]`, `search show [query=]`, `search hide`,
@@ -17,7 +26,7 @@ protocol SearchBarPresenting: AnyObject {
 /// `search snapshot path= [query=]`.
 @MainActor
 final class SearchControl {
-    static let actions = ["state", "show", "hide", "query", "snapshot"]
+    static let actions = ["state", "show", "hide", "query", "snapshot", "copy", "preview", "expand"]
 
     let engine: SearchEngine
     private(set) weak var bar: SearchBarPresenting?
@@ -36,7 +45,12 @@ final class SearchControl {
         }
     }
 
-    private var state: [String: Any] { ["ok": true, "visible": bar?.isVisible ?? false, "query": bar?.query ?? ""] }
+    private var state: [String: Any] {
+        var response: [String: Any] = ["ok": true, "visible": bar?.isVisible ?? false,
+                                        "query": bar?.query ?? "", "preview": bar?.previewVisible ?? false]
+        if let bar, bar.isVisible { response["selectedFile"] = bar.selectedFile }
+        return response
+    }
 
     /// `key=`'s value, unless `key` is the action's own word (`search query` sends `query: 1`).
     private static func value(_ args: [String: String], _ key: String, action: String) -> String? {
@@ -56,6 +70,14 @@ final class SearchControl {
         case "hide":
             bar?.hide()
             done(state)
+        case "preview", "copy", "expand":
+            guard let bar, bar.isVisible, let fileAction = SearchFileAction(rawValue: action),
+                  args["id"] == nil || args["id"] == bar.selectedFile else {
+                done(["ok": false, "error": "Search bar closed or selection changed"])
+                return
+            }
+            if let error = bar.performFileAction(fileAction) { done(["ok": false, "error": error]) }
+            else { done(state) }
         case "query":
             guard let text = args["text"], !SearchEngine.isEmpty(text) else {
                 done(["ok": false, "error": "search query needs text=<text>"]); return

@@ -350,6 +350,8 @@ before a row runs.
 | `search show` | `query=` (optional) | opens the bar with that text typed (empty without it); answers like `state` |
 | `search hide` | | closes it |
 | `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
+| `search preview` / `search copy` | `id=` (optional expected path) | toggle Quick Look or copy the selected file URL in the visible bar. A stale selection fails. State includes `selectedFile` when selected and `preview` |
+| `search expand` | `id=` (optional) | hand off the visible query to Sift, launching it on demand when supported |
 | `search snapshot` | `path=<png>`, `query=` (optional, default the bar's) | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
 
 Rows, each with an icon (or image thumbnail), a title, a subtitle and its kind:
@@ -375,7 +377,7 @@ Rows, each with an icon (or image thumbnail), a title, a subtitle and its kind:
   order. Rows with `image` display a downsampled thumbnail; opening a row yields activation and
   sends `HUDSearchResult.request()`. An isolated instance queries no live apps unless
   `apps.standardDirectories` is `false` or `MACHUD_APP_SEARCH` is set.
-- **Files**: Spotlight by name in your home folder (not ~/Library, hidden folders or
+- **Files**: Spotlight by every filename term in any order in your home folder (not ~/Library, hidden folders or
   `node_modules`, and not apps), asked once typing pauses for 0.15 s and at least two
   characters are typed. Files you have opened before come first.
 
@@ -402,6 +404,9 @@ selection. While an input method is composing text, Return, Esc and the arrows a
 | ↑ ↓ | move the selection |
 | Return | app: open it (a running app comes forward); command: run it (or enter inline argument input / inline confirmation); appResult: open it via `HUDSearchResult.request()`; file: open it; loadout: apply |
 | ⌘Return | app or file: reveal in Finder |
+| Space after navigation / ⌘Y | toggle Quick Look for a file. Arrows follow the selection and Esc closes the preview first |
+| ⌘C | copy the selected file for pasting, unless text is selected |
+| ⌘O | continue the search in Sift. Back returns to the prior folder |
 | ⌥Return | loadout: preview |
 | ⇧Return | loadout: clear this screen and apply |
 | ⌘1 to ⌘9 | run that row as Return would |
