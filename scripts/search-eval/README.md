@@ -46,7 +46,10 @@ base path and is disposable. No third-party executable is invoked.
 
 [Fixtures](fixtures.tsv) are tab-separated split, source and descriptive query. Row order
 sets the file ID and modality. Odd zero-based rows are text rendered into PNG images,
-recognized with Vision's fast English text recognizer. The remaining rows are plain text.
+recognized with Vision's fast English text recognizer. The exported PNGs carry the macOS
+`com.apple.metadata:kMDItemIsScreenCapture` extended attribute. Preserve it when copying the
+corpus so [DigUp classifies the images as screenshots](https://github.com/ARahim3/DigUp/blob/aeb904772ef73462a8db35e099356b6f8327b244/Sources/DigUpKit/Rules.swift#L125-L133)
+and runs OCR. Check that the index contains 30 screenshots and 30 documents before scoring.
 Both rankers see the same text and generated invoice IDs. The keyword score uses query-word
 coverage, with a bonus for a literal match. The hybrid adds positive cosine similarity from
 the installed English sentence embedding. A candidate needs a literal match, at least half

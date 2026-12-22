@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import NaturalLanguage
 import Vision
 
@@ -46,19 +47,33 @@ print("OS", ProcessInfo.processInfo.operatingSystemVersionString, "sentence mode
       "dimensions", model.dimension, "OCR revision", VNRecognizeTextRequest.defaultRevision)
 let started = Date()
 func ocr(_ text: String, to url: URL?) throws -> String {
-    let image = NSImage(size: NSSize(width: 1550, height: 150))
-    image.lockFocus()
+    // A window-backed drawing context inherits the current display's profile and scale.
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let bitmap = CGContext(data: nil, width: 3100, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        fatalError("Fixture bitmap creation failed")
+    }
+    bitmap.scaleBy(x: 2, y: 2)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
     NSColor.white.setFill()
-    NSRect(origin: .zero, size: image.size).fill()
+    NSRect(x: 0, y: 0, width: 1550, height: 150).fill()
     (text as NSString).draw(at: NSPoint(x: 32, y: 55), withAttributes: [.font: NSFont.systemFont(ofSize: 30),
                                                                         .foregroundColor: NSColor.black])
-    image.unlockFocus()
-    guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { fatalError("Fixture drawing failed") }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let pixels = bitmap.makeImage() else { fatalError("Fixture drawing failed") }
     if let url {
         guard let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]) else {
             fatalError("PNG encoding failed")
         }
         try png.write(to: url)
+        // DigUp uses the macOS screenshot marker to select OCR for neutral filenames.
+        // Keep the bytes and names identical to an ordinary PNG control.
+        let marker = try PropertyListSerialization.data(fromPropertyList: true, format: .binary, options: 0)
+        let result = marker.withUnsafeBytes { bytes in
+            setxattr(url.path, "com.apple.metadata:kMDItemIsScreenCapture", bytes.baseAddress, bytes.count, 0, 0)
+        }
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .fast
