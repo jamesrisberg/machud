@@ -347,14 +347,56 @@ before a row runs.
 | Command | Args | Effect |
 | --- | --- | --- |
 | `search` (or `search state`) | | `visible`, `query` |
-| `search show` | `query=` (optional) | opens the bar with that text typed (empty without it); answers like `state` |
+| `search show` | `query=`, `mode=` (optional) | opens the bar with that text typed (empty without it); answers like `state` |
 | `search hide` | | closes it |
-| `search query` | `text=`, `files=0` (optional) | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
+| `search query` | `text=`, optional `mode=`, `files=0`, `excerpts=1` | the bar untouched: `query` and `results[] {rank, kind, id, title, subtitle, score, kindLabel?, shortcut?, image?}`, ranked as the bar would list them. `kind` is `app` (`id` the bundle path), `command` (`id` `<app id>/<command id>`), `loadout` (`id` the name), `appResult` (`id` `<app id>/<result id>`) or `file` (`id` the path). Waits up to 2 s for running apps and Spotlight; one that has not answered by then is left out. `files=0` skips Spotlight |
 | `search preview` / `search copy` | `id=` (optional expected path) | toggle Quick Look or copy the selected file URL in the visible bar. A stale selection fails. State includes `selectedFile` when selected and `preview` |
 | `search expand` | `id=` (optional) | hand off the visible query to Sift, launching it on demand when supported |
-| `search snapshot` | `path=<png>`, `query=` (optional, default the bar's) | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
+| `search sources` / `search roots` | | Returns `enabled`, canonical folder paths in `roots` and currently ineligible folders in `unavailable` |
+| `search roots` | One of `add=/absolute/path`, `remove=/canonical/path`, `enabled=0` or `enabled=1` | Adding a readable local folder enables document search. Disabling retains the list. Removing the last folder stops document search |
+| `search snapshot` | `path=<png>`, optional `query=` (defaults to the bar), `mode=`, `excerpts=1` | renders the bar with that query's results to a PNG, offscreen (a dark stand-in for the glass); answers `path`, `query`, `results` |
 
-Rows, each with an icon (or image thumbnail), a title, a subtitle and its kind:
+### Searching inside documents
+
+Document search starts off. Choose folders in Settings → Search or use `search roots`.
+MacHUD uses Spotlight's existing index. The following examples assume an enabled folder.
+
+```sh
+machud search sources
+machud search query mode=content text='INV-4815' excerpts=1
+machud search show query='in: rental agreement'
+machud search query mode=name text='in: progress'
+```
+
+| Prefix | Explicit mode | Sources |
+| --- | --- | --- |
+| None or `mixed:` | `mixed` | The usual launcher, including running apps, plus document text once the filename lookup finishes and typing pauses for 300 ms (at least three characters) |
+| `name:` | `name` | Home-folder filenames only, at least two characters |
+| `in:` | `content` | Indexed text in enabled folders only, at least one character |
+
+An explicit mode treats the supplied text literally, including leading prefixes. The file-only
+modes skip app providers and reject `files=0`. Ordinary mixed queries still go to running
+search providers. In mixed results, names take priority and content fills unused file slots.
+One path can match both. Moving to a file pins its selection while results arrive.
+
+File rows have `matchedBy` containing `name`, `content` or both. By default the socket and
+offscreen PNG omit passages and page numbers. With `excerpts=1` a verified match can add
+`excerpt` and a one-based PDF `location.page`. The bar shows local excerpts automatically.
+MacHUD looks for a literal occurrence in the first MiB of UTF-8 text, Markdown, CSV or log
+files and the first 24 pages of unlocked PDFs up to 16 MiB. Spotlight may match terms
+separately or return paths for other formats. An indexed hit alone does not verify a phrase.
+Scanned pages require existing indexed text. MacHUD does no OCR or background indexing.
+
+The `content` field of `search query` is `skipped`, `complete`, `timeout`, `unavailable` or
+`changed` (scope changed). A timeout can include partial results. A completed query with no
+hits cannot distinguish an unindexed folder from a folder with no matches. Folder availability
+checks local readability, not index coverage. Document search excludes hidden paths,
+`~/Library`, app contents, `node_modules`, links out of scope and undownloaded placeholders.
+A failed configuration load or save suspends document access until a valid configuration loads.
+
+### Search rows
+
+Rows have an icon or thumbnail, a title, a subtitle and a kind.
 
 - **Apps**: the `.app` bundles in /Applications, /System/Applications and ~/Applications and
   their subfolders, plus the apps Spotlight finds in your home folder (not in ~/Library, hidden
@@ -406,7 +448,7 @@ selection. While an input method is composing text, Return, Esc and the arrows a
 | ⌘Return | app or file: reveal in Finder |
 | Space after navigation / ⌘Y | toggle Quick Look for a file. Arrows follow the selection and Esc closes the preview first |
 | ⌘C | copy the selected file for pasting, unless text is selected |
-| ⌘O | continue the search in Sift. Back returns to the prior folder |
+| ⌘O | continue in Sift with a live name query or a snapshot of up to 100 paths when searching contents. Back returns to the prior folder |
 | ⌥Return | loadout: preview |
 | ⇧Return | loadout: clear this screen and apply |
 | ⌘1 to ⌘9 | run that row as Return would |

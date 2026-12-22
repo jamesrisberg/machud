@@ -386,6 +386,20 @@ extension AppDelegate {
     fileprivate func installSearch(_ menu: LoadoutMenu) {
         search = SearchServices(store: store, menu: menu, externals: externals, shortcuts: shortcuts)
         search.registerControl(control)
+        let tab = machud.settingsWindow.model.searchTab
+        tab?.saveScope = search.control.saveScope
+        var lastScope = store.config.documentSearch
+        let previousScopeChange = store.onChange
+        store.onChange = { [weak store, weak search, weak tab] in
+            previousScopeChange?()
+            MainActor.assumeIsolated {
+                guard let store, lastScope != store.config.documentSearch else { return }
+                lastScope = store.config.documentSearch
+                tab?.reload()
+                search?.control.cancelDocumentRequests()
+                if let bar = search?.bar, bar.isVisible { bar.model.scopeChanged() }
+            }
+        }
         shortcuts.onOpenCommandInSearch = { [weak search, weak shortcuts] app, command in
             let target = CommandTarget(
                 appID: app.id,

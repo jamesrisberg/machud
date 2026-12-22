@@ -46,6 +46,34 @@ final class SearchModel: ObservableObject {
     private var appHitsOrder: [String] = []
     private var appHitsByProvider: [String: [AppSearchHit]] = [:]
     private var fileHits: [FileHit] = []
+    private var documentHits: [FileHit] = []
+    private var documentTask: SearchCancellable?
+    private var reloadWhenReturning = false
+    private var restorePath: String?
+
+    func scopeChanged() {
+        if mode == .search { setQuery(query); return }
+        fileTask?.cancel()
+        fileTask = nil
+        generation += 1
+        clearDocuments()
+        results = []
+        reloadWhenReturning = true
+    }
+
+    func validTarget(_ row: SearchResult) -> Bool {
+        !row.matchedBy.contains("content") || (engine.documentScope().allows(row.id) &&
+            (row.documentVersion == nil || row.documentVersion == DocumentVersion.at(row.id)))
+    }
+
+    var request: SearchRequest { SearchRequest(query) }
+
+    private func clearDocuments() {
+        documentTask?.cancel()
+        documentTask = nil
+        documentHits = []
+    }
+
     private var generation = 0
     private var fileTask: SearchCancellable?
     /// The selection was moved by hand since the last keystroke: it then stays on its row as
@@ -82,14 +110,19 @@ final class SearchModel: ObservableObject {
         }
     }
 
-    func setQuery(_ text: String) {
+    func setQuery(_ field: String, restoring path: String? = nil) {
         if mode != .search {
             mode = .search
             openedDirectly = false
             onModeChange()
         }
         resumeTyping()
-        query = text
+        reloadWhenReturning = false
+        query = field
+        restorePath = path
+        clearDocuments()
+        let request = self.request
+        let text = request.text
         chosen = false
         generation += 1
         fileTask?.cancel()
@@ -102,7 +135,11 @@ final class SearchModel: ObservableObject {
             update(keepSelection: false)
             return
         }
-        immediate = engine.immediate(text)
+        if request.mode != .mixed {
+            appHitsOrder = []
+            appHitsByProvider = [:]
+        }
+        immediate = request.mode == .mixed ? engine.immediate(text) : []
         // Prune providers that stopped running, and keep remaining app results whose title/subtitle
         // still match until fresh replies land.
         let liveProviders = Set(engine.appSearch?.providerIDs ?? [])
@@ -116,24 +153,52 @@ final class SearchModel: ObservableObject {
                 [hit.result.title, hit.result.subtitle ?? ""].contains { FuzzyMatch.score(text, $0) != nil }
             }
         }
-        fileHits = fileHits.filter { FuzzyMatch.score(text, $0.name) != nil }
+        fileHits = request.searchesNames ? fileHits.filter { FuzzyMatch.score(text, $0.name) != nil } : []
         update(keepSelection: false)
 
         let current = generation
-        engine.searchApps(text) { [weak self] appID, hits in
-            guard let self, self.generation == current else { return }
-            if !self.appHitsOrder.contains(appID) { self.appHitsOrder.append(appID) }
-            self.appHitsByProvider[appID] = hits
-            self.update(keepSelection: true)
+        // Two concurrent metadata queries can stall Spotlight's filename delivery.
+        // Let the first list paint before doing deeper work, even after a long pause.
+        var deferredDocuments: (() -> Void)?
+        var gatheringNames = false
+        if request.searchesContent && engine.contentEnabled {
+            let startDocuments = { [weak self] in
+                guard let self, self.generation == current, self.engine.contentEnabled else { return }
+                self.documentTask = self.engine.content?.search(text, limit: SearchEngine.fileLimit) { [weak self] hits in
+                    guard let self, self.generation == current else { return }
+                    self.documentTask = nil
+                    self.documentHits = hits
+                    self.update(keepSelection: true)
+                }
+            }
+            schedule(0.3) {
+                if gatheringNames { deferredDocuments = startDocuments }
+                else { startDocuments() }
+            }
         }
+        if request.mode == .mixed {
+            engine.searchApps(text) { [weak self] appID, hits in
+                guard let self, self.generation == current else { return }
+                if !self.appHitsOrder.contains(appID) { self.appHitsOrder.append(appID) }
+                self.appHitsByProvider[appID] = hits
+                self.update(keepSelection: true)
+            }
+        }
+        guard request.searchesNames else { return }
         schedule(fileDebounce) { [weak self] in
             guard let self, self.generation == current else { return }
-            self.fileTask = self.engine.searchFiles(text) { [weak self] hits in
+            gatheringNames = true
+            let task = self.engine.searchFiles(text) { [weak self] hits in
                 guard let self, self.generation == current else { return }
+                gatheringNames = false
                 self.fileTask = nil
                 self.fileHits = hits
                 self.update(keepSelection: true)
+                deferredDocuments?()
+                deferredDocuments = nil
             }
+            if task == nil { gatheringNames = false }
+            if gatheringNames { self.fileTask = task }
         }
     }
 
@@ -175,9 +240,20 @@ final class SearchModel: ObservableObject {
     private func update(keepSelection: Bool) {
         let key = selected?.key
         let allAppHits = appHitsOrder.flatMap { appHitsByProvider[$0] ?? [] }
-        results = SearchRanking.merge(immediate + SearchRanking.appResults(allAppHits),
-                                      files: SearchRanking.files(fileHits, query: query))
+        let files = SearchRanking.files(fileHits, query: request.text, content: documentHits)
+        var visible = Array(files.prefix(SearchRanking.maxFiles))
+        if keepSelection, chosen, let key, let selected = files.first(where: { $0.key == key }),
+           !visible.contains(where: { $0.key == key }), !visible.isEmpty { visible[visible.count - 1] = selected }
+        results = SearchRanking.merge(immediate + SearchRanking.appResults(allAppHits), files: visible)
+        if let path = restorePath, let index = results.firstIndex(where: { $0.kind == .file && $0.id == path }) {
+            selection = index
+            restorePath = nil
+            chosen = true
+            onResultsChange()
+            return
+        }
         let kept = keepSelection && chosen ? key.flatMap { k in results.firstIndex { $0.key == k } } : nil
+        if chosen && kept == nil { _ = closePreview() }
         selection = kept ?? 0
         refreshPreview()
         onResultsChange()
@@ -196,7 +272,9 @@ final class SearchModel: ObservableObject {
                 } else if selected?.kind != .file { return false }
                 if let error = fileAction(action == .space ? .preview : action) { reportError(error) }
             case .move(let delta):
-                selection = results.isEmpty ? 0 : min(max(0, selection + delta), results.count - 1)
+                guard !results.isEmpty else { return true }
+                restorePath = nil
+                selection = min(max(0, selection + delta), results.count - 1)
                 chosen = true
                 navigated = true
                 refreshPreview()
@@ -255,6 +333,7 @@ final class SearchModel: ObservableObject {
             onHide()
         } else {
             resetMode()
+            if reloadWhenReturning { setQuery(query) }
             onModeChange()
             onResultsChange()
         }
@@ -271,6 +350,8 @@ final class SearchModel: ObservableObject {
     func run(row: Int, _ modifier: SearchModifier) {
         guard results.indices.contains(row) else { return }
         let selectedRow = results[row]
+        guard validTarget(selectedRow) else { reportError("This document is no longer available"); return }
+        _ = closePreview()
         if selectedRow.kind == .command, let target = selectedRow.commandTarget {
             if let input = target.command.input {
                 openedDirectly = false
@@ -289,20 +370,26 @@ final class SearchModel: ObservableObject {
             }
         }
         guard let action = SearchKeys.action(for: selectedRow, modifier) else { return }
-        executeAndHide(action)
+        executeAndHide(action, target: selectedRow)
     }
 
-    private func executeAndHide(_ action: SearchAction) {
+    private func executeAndHide(_ action: SearchAction, target: SearchResult? = nil) {
         resetMode()
         onHide()
         if case .launch(let path) = action { recordLaunch(path) }
         // On the next turn of the run loop, out of the key event.
-        schedule(0) { [weak self] in self?.perform(action) }
+        schedule(0) { [weak self] in
+            guard let self else { return }
+            if let target, target.kind == .file, !self.validTarget(target) { return }
+            self.perform(action)
+        }
     }
 
     /// Stops any search still out (the bar closed) and drops cached async results.
     func stop() {
         resumeTyping()
+        clearDocuments()
+        results = []
         generation += 1
         fileTask?.cancel()
         fileTask = nil

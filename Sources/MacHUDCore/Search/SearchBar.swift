@@ -1,5 +1,4 @@
 import AppKit
-import QuickLookUI
 import HUDKit
 
 /// MacHUD's search bar: a keyable glass panel centred on the screen with the pointer, its text
@@ -12,10 +11,11 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
     let model: SearchModel
     private var window: SearchPanelWindow?
     private var content: SearchBarContentView?
-    /// The top edge stays put as the rows come and go.
     private let preview = SearchPreview()
     var pasteboard: () -> NSPasteboard = { .general }
-    var expand: (String, String?) -> String? = { _, _ in "Sift is unavailable" }
+    private(set) var session = 0
+    var expand: (String, String?, @escaping (String?) -> Void) -> Void = { _, _, done in done("Sift is unavailable") }
+    /// The top edge stays put as the rows come and go.
     private var top: CGFloat = 0
 
     init(model: SearchModel) {
@@ -38,11 +38,14 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
 
     /// Opens the bar on the screen with the pointer, with `query` typed (empty when nil), or
     /// brings it back with that query if it is open.
-    func show(query: String? = nil) {
+    func show(query: String? = nil) { show(query: query, restoring: nil) }
+
+    func show(query: String?, restoring path: String?) {
+        session += 1
         model.engine.apps.refreshIfStale()
         let window = window ?? makeWindow()
         let text = query ?? ""
-        model.setQuery(text)
+        model.setQuery(text, restoring: path)
         syncFieldForMode()
         if !window.isVisible { place(window) }
         fitHeight()
@@ -55,6 +58,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
     /// Opens the bar directly at a `confirm` or `input` command (called when a user-bound
     /// shortcut fires for one).
     func show(command target: CommandTarget) {
+        session += 1
         let window = window ?? makeWindow()
         model.openCommand(target)
         syncFieldForMode()
@@ -71,6 +75,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
     }
 
     func hide() {
+        session += 1
         guard let window, window.isVisible else { return }
         window.orderOut(nil)
         model.stop()
@@ -112,6 +117,7 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         let content = SearchBarContentView(model: model, frame: glass.bounds)
         content.autoresizingMask = [.width, .height]
         content.field.delegate = self
+        w.field = content.field
         glass.addSubview(content)
         w.contentView = glass
         self.window = w
@@ -157,7 +163,12 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         }
     }
 
-    var selectedFile: String? { model.selected.flatMap { $0.kind == .file ? $0.id : nil } }
+    var selectedFile: String? { model.mode == .search && model.selected?.kind == .file ? model.selected?.id : nil }
+
+    func expandSearch(done: @escaping (String?) -> Void) {
+        guard isVisible, model.mode == .search, !model.request.text.isEmpty else { done("Enter a search first"); return }
+        expand(query, selectedFile, done)
+    }
     var previewVisible: Bool { preview.isVisible }
 
     static func copyFile(_ url: URL, to board: NSPasteboard) -> Bool {
@@ -170,9 +181,12 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
         guard isVisible, model.mode == .search else { return "Open the search bar first" }
         if action == .expand {
             guard !SearchEngine.isEmpty(query) else { return "Enter a search first" }
-            return expand(query, selectedFile)
+            expandSearch { error in
+                if let error { Toast.show("Could not open Sift", detail: error, seconds: 4) }
+            }
+            return nil
         }
-        guard let path = selectedFile else { return "Select a file first" }
+        guard let path = selectedFile, let row = model.selected, model.validTarget(row) else { return "Select a file first" }
         if action == .copy {
             guard Self.copyFile(URL(filePath: path), to: pasteboard()) else { return "Could not copy the file" }
             Toast.show("File copied", seconds: 1)
@@ -182,12 +196,13 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
     }
 
     private func showPreview() -> String? {
-        guard let window, let path = selectedFile, FileManager.default.fileExists(atPath: path) else {
+        guard let window, let path = selectedFile, let row = model.selected, model.validTarget(row),
+              FileManager.default.fileExists(atPath: path) else {
             _ = preview.close()
             return "File unavailable"
         }
         model.pinSelection()
-        preview.show(URL(filePath: path), beside: window)
+        preview.show(URL(filePath: path), page: row.excerpt?.page, beside: window)
         return nil
     }
 
@@ -202,11 +217,12 @@ final class SearchBar: NSObject, SearchBarPresenting, NSWindowDelegate, NSTextFi
 /// bar before the text field sees them, unless an input method is composing; every other key
 /// edits the field.
 final class SearchPanelWindow: HUDPanelWindow {
+    weak var field: NSTextField?
     var onEdit: (() -> Void)?
     var onCommand: ((SearchCommand) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, let field = (firstResponder as? NSTextView)?.delegate as? NSTextField,
+        if event.type == .leftMouseDown, let field,
            field.bounds.contains(field.convert(event.locationInWindow, from: nil)) { onEdit?() }
         if event.type == .keyDown,
            let command = SearchKeys.command(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,

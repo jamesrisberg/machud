@@ -82,6 +82,9 @@ struct SearchResult: Equatable, Identifiable {
     var appResult: AppResultPayload? = nil
     /// 0-based order within the app's reply, used to preserve app order when scores tie or are absent.
     var sourceOrder: Int? = nil
+    var matchedBy: [String] = []
+    var excerpt: DocumentExcerpt?
+    var documentVersion: DocumentVersion?
 
     /// Unique across kinds.
     var key: String { "\(kind.rawValue):\(id)" }
@@ -92,6 +95,8 @@ struct SearchResult: Equatable, Identifiable {
     /// As `search query` reports it.
     var json: [String: Any] {
         var d: [String: Any] = ["kind": kind.rawValue, "id": id, "title": title, "subtitle": subtitle, "score": score]
+        if !matchedBy.isEmpty { d["matchedBy"] = matchedBy }
+        if let page = excerpt?.page { d["location"] = ["page": page] }
         if let kindLabel { d["kindLabel"] = kindLabel }
         if let shortcutDisplay, !shortcutDisplay.isEmpty { d["shortcut"] = shortcutDisplay }
         if let imagePath { d["image"] = imagePath }
@@ -119,11 +124,13 @@ struct AppEntry: Equatable {
     }
 }
 
-/// A file Spotlight found by name; `lastUsed` is when you last opened it, if ever.
+/// A file Spotlight found by name or indexed text. `lastUsed` is when you last opened it, if ever.
 struct FileHit: Equatable {
     var path: String
     var name: String
     var lastUsed: Date?
+    var evidence: DocumentExcerpt?
+    var version: DocumentVersion?
 
     init(path: String, name: String, lastUsed: Date? = nil) {
         self.path = path
@@ -256,12 +263,32 @@ enum SearchRanking {
             }.map(\.0)
     }
 
-    static func files(_ hits: [FileHit], query: String, home: String = NSHomeDirectory()) -> [SearchResult] {
-        orderedFiles(hits, query: query).map { hit in
+    static func files(_ hits: [FileHit], query: String, home: String = NSHomeDirectory(),
+                      content: [FileHit] = []) -> [SearchResult] {
+        var rows = orderedFiles(hits, query: query).map { hit in
             SearchResult(kind: .file, id: hit.path, title: hit.name,
                          subtitle: abbreviate((hit.path as NSString).deletingLastPathComponent, home: home),
-                         score: FuzzyMatch.score(query, hit.name) ?? 0)
+                         score: FuzzyMatch.score(query, hit.name) ?? 0, matchedBy: ["name"])
         }
+        var indexes: [String: Int] = [:]
+        for (index, row) in rows.enumerated() { indexes[row.id] = index }
+        for hit in content {
+            if let index = indexes[hit.path] {
+                if hit.evidence != nil || rows[index].excerpt == nil {
+                    rows[index].excerpt = hit.evidence
+                    rows[index].documentVersion = hit.version
+                }
+                if !rows[index].matchedBy.contains("content") { rows[index].matchedBy.append("content") }
+            } else {
+                indexes[hit.path] = rows.count
+                let parent = abbreviate((hit.path as NSString).deletingLastPathComponent, home: home)
+                rows.append(SearchResult(kind: .file, id: hit.path, title: hit.name,
+                                         subtitle: "Matched document text · " + parent, score: 0,
+                                         kindLabel: "Contents", matchedBy: ["content"], excerpt: hit.evidence,
+                                         documentVersion: hit.version))
+            }
+        }
+        return rows
     }
 
     static func merge(_ ranked: [SearchResult], files: [SearchResult]) -> [SearchResult] {

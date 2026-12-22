@@ -7,6 +7,7 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 ## [Unreleased]
 
 ### Added
+- Choose local folders in Settings → Search to find words inside indexed documents. Type `in:` for contents only or `name:` for filenames. See matching passages and preview the matching PDF page when available.
 - Preview a file with Space after moving to it or with ⌘Y, copy it with ⌘C, and continue a search in Sift with ⌘O.
 - Search for files by typing parts of their names in any order, including across punctuation.
 

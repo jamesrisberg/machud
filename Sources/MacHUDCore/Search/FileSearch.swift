@@ -5,9 +5,14 @@ import Foundation
 @MainActor
 protocol SearchCancellable: AnyObject {
     func cancel()
+    var outcome: String { get }
 }
 
-/// Finds files by name for the bar's file rows.
+extension SearchCancellable {
+    var outcome: String { "complete" }
+}
+
+/// Finds files for the bar's file rows.
 @MainActor
 protocol FileSearching: AnyObject {
     /// Calls back once, on the main thread, with up to `limit` files, unless cancelled first.
@@ -41,6 +46,8 @@ final class SpotlightFileSearch: FileSearching {
     @MainActor
     final class Query: SearchCancellable {
         private let query = NSMetadataQuery()
+        private(set) var outcome = "complete"
+        private let documents: Bool
         private let text: String
         private let limit: Int
         private let timeout: TimeInterval
@@ -48,16 +55,20 @@ final class SpotlightFileSearch: FileSearching {
         private var observers: [NSObjectProtocol] = []
         private var timer: Timer?
 
-        init(query text: String, limit: Int, timeout: TimeInterval, completion: @escaping ([FileHit]) -> Void) {
+        init(query text: String, limit: Int, timeout: TimeInterval, roots: [URL]? = nil, completion: @escaping ([FileHit]) -> Void) {
             self.limit = limit
             self.timeout = timeout
             self.completion = completion
             self.text = text
-            query.predicate = SpotlightFileSearch.predicate(text)
-            query.searchScopes = [NSMetadataQueryUserHomeScope]
+            documents = roots != nil
+            query.predicate = documents ? DocumentSearch.predicate(text) : SpotlightFileSearch.predicate(text)
+            if let roots { query.searchScopes = roots }
+            else { query.searchScopes = [NSMetadataQueryUserHomeScope] }
             query.sortDescriptors = [NSSortDescriptor(key: "kMDItemLastUsedDate", ascending: false)]
             query.notificationBatchingInterval = 0.1
         }
+
+        private var gatherLimit: Int { max(limit, SpotlightFileSearch.gatherLimit) }
 
         func start() {
             let center = NotificationCenter.default
@@ -65,22 +76,23 @@ final class SpotlightFileSearch: FileSearching {
                 observers.append(center.addObserver(forName: name, object: query, queue: .main) { [weak self] note in
                     MainActor.assumeIsolated {
                         guard let self else { return }
-                        if note.name == .NSMetadataQueryDidFinishGathering || self.query.resultCount >= SpotlightFileSearch.gatherLimit {
+                        if note.name == .NSMetadataQueryDidFinishGathering || self.query.resultCount >= self.gatherLimit {
                             self.finish()
                         }
                     }
                 })
             }
             timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.finish() }
+                MainActor.assumeIsolated { self?.finish("timeout") }
             }
-            if !query.start() { finish() }
+            if !query.start() { finish("unavailable") }
         }
 
-        private func finish() {
+        private func finish(_ status: String = "complete") {
+            outcome = status
             guard let completion else { return }
             query.disableUpdates()
-            let count = min(query.resultCount, SpotlightFileSearch.gatherLimit)
+            let count = min(query.resultCount, gatherLimit)
             var hits: [FileHit] = []
             for i in 0..<count {
                 guard let item = query.result(at: i) as? NSMetadataItem,
@@ -91,7 +103,8 @@ final class SpotlightFileSearch: FileSearching {
                                     lastUsed: item.value(forAttribute: "kMDItemLastUsedDate") as? Date))
             }
             stop()
-            completion(Array(SearchRanking.orderedFiles(hits, query: text).prefix(limit)))
+            let ranked = documents ? hits : SearchRanking.orderedFiles(hits, query: text)
+            completion(Array(ranked.prefix(limit)))
         }
 
         func cancel() { stop() }

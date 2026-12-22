@@ -32,6 +32,14 @@ final class SearchBarSnapshotTests: XCTestCase {
                                     to: directory.appendingPathComponent("search-\(name).png"))
     }
 
+    func testDocumentMatches() throws {
+        var pdf = FileHit(path: "/Invoices/April.pdf", name: "April.pdf")
+        pdf.evidence = DocumentExcerpt(text: "Payment received for invoice INV-4815 on April 18.", page: 3)
+        let imported = FileHit(path: "/Invoices/Summary.docx", name: "Summary.docx")
+        let rows = SearchRanking.files([], query: "INV-4815", content: [pdf, imported])
+        try shot("documents", query: "in: INV-4815", results: rows)
+    }
+
     func testSnapshots() throws {
         try shot("empty", query: "", results: [])
         try shot("mixed", query: "mes", results: Self.mixed)

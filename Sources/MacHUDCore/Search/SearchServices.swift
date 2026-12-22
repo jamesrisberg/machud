@@ -1,5 +1,6 @@
 import Foundation
 import HUDKit
+import HUDFileSearch
 
 /// The search bar and what feeds it: the app index and launch counts (seeded once from Alfred),
 /// discovered family apps' manifest `commands`, Spotlight's files, the offered loadouts, running
@@ -50,6 +51,11 @@ final class SearchServices {
         let engines = Self.engines(apps: index, counts: { counts.counts }, loadouts: { [weak store] in
             store.map { ExperimentalLoadouts.offered(in: $0.config).map(\.name) } ?? []
         }, commands: commandsProvider, appSearch: appSearchFactory, files: SpotlightFileSearch())
+        let scope: () -> DocumentScope = { [weak store] in store?.config.documentSearch ?? DocumentScope() }
+        for source in [engines.bar, engines.verb] {
+            source.documentScope = scope
+            source.content = DocumentSearch(scope: scope)
+        }
         let engine = engines.bar
 
         performer.loadout = { [weak store, weak menu] name, run in
@@ -74,25 +80,73 @@ final class SearchServices {
         model.recordLaunch = { counts.record($0) }
         bar = SearchBar(model: model)
         control = SearchControl(engine: engines.verb, bar: bar)
+        control.saveScope = { [weak store] scope in
+            guard let store else { return "Settings unavailable" }
+            guard store.loadError == nil else { return "Resolve the configuration error before saving" }
+            var config = store.config
+            config.documentSearch = scope
+            store.save(config)
+            return store.loadError
+        }
         let sift = "xyz.machud.sift"
         let supports: (String) -> Bool = { [weak externals] verb in
             externals?.apps.first { $0.id == sift }?.manifest.panel(id: "browser")?.verbs.contains(verb) == true
         }
-        model.canExpand = { supports("find") }
-        bar.expand = { [weak bar, weak performer] query, path in
-            guard supports("find"), let send = performer?.sendAppRequest else {
-                return "Install or update Sift to expand this search"
+        model.canExpand = { [weak model] in
+            guard let request = model?.request else { return false }
+            return supports(request.snapshot(active: scope().active) ? "findResults" : "find")
+        }
+        bar.expand = { [weak bar, weak performer] query, path, done in
+            let request = SearchRequest(query)
+            let useSnapshot = request.snapshot(active: scope().active)
+            let action = useSnapshot ? "findResults" : "find"
+            guard supports(action), let send = performer?.sendAppRequest else {
+                done("Install or update Sift to expand this search")
+                return
             }
-            var args = ["name": "find", "q": query]
-            args["selected"] = path
-            bar?.hide()
-            send(sift, HUDCommand.Request(verb: "action", args: args)) { [weak bar] reply in
-                if let error = AppSearchClient.problem(in: reply) {
-                    if let bar, !bar.isVisible, bar.query == query { bar.show(query: query) }
-                    Toast.show("Could not open Sift", detail: error, seconds: 4)
+            let original = scope()
+            let session = bar?.session
+            @MainActor func handoff(_ rows: [SearchResult]) {
+                guard let bar, bar.session == session, bar.query == query, scope() == original else {
+                    done("Search changed")
+                    return
+                }
+                var args = ["name": action, "q": request.text]
+                args["selected"] = path
+                if useSnapshot {
+                    let limit = FileSearchSnapshot.limit
+                    let snapshot = FileSearchSnapshot(paths: rows.prefix(limit).map(\.id), truncated: rows.count > limit)
+                    guard let encoded = try? snapshot.encoded() else { done("Cannot send these results to Sift"); return }
+                    args["snapshot"] = encoded
+                }
+                bar.hide()
+                let hidden = bar.session
+                send(sift, HUDCommand.Request(verb: "action", args: args)) { [weak bar] reply in
+                    let error = AppSearchClient.problem(in: reply)
+                    if error != nil, let bar, !bar.isVisible, bar.session == hidden {
+                        bar.show(query: query, restoring: path)
+                    }
+                    done(error)
                 }
             }
-            return nil
+            guard useSnapshot else { handoff([]); return }
+            engines.verb.collect(query, timeout: 2, expanded: true) { rows in
+                guard scope() == original, bar?.session == session, bar?.query == query else {
+                    done("Search changed")
+                    return
+                }
+                let documents = rows.prefix(FileSearchSnapshot.limit)
+                    .filter { $0.matchedBy == ["content"] }.map { ($0.id, $0.documentVersion) }
+                Task { @MainActor in
+                    let valid = await Task.detached(priority: .userInitiated) {
+                        documents.allSatisfy { path, version in
+                            original.allows(path) && version == DocumentVersion.at(path)
+                        }
+                    }.value
+                    guard valid else { done("A document is no longer available"); return }
+                    handoff(rows)
+                }
+            }
         }
         self.counts = counts
         self.index = index

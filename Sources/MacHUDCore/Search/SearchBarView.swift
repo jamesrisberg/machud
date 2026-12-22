@@ -100,7 +100,8 @@ struct SearchResultsView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(Array(model.results.enumerated()), id: \.element.key) { index, result in
-                            SearchRowView(result: result, index: index, selected: index == model.selection, canExpand: model.canExpand())
+                            SearchRowView(result: result, index: index, selected: index == model.selection,
+                                          canExpand: result.kind == .file && model.canExpand(), query: model.request.text)
                                 .id(result.key)
                                 .contentShape(Rectangle())
                                 .onTapGesture { model.run(row: index, .plain) }
@@ -172,9 +173,23 @@ struct SearchRowView: View {
     let index: Int
     let selected: Bool
     var canExpand = false
+    var query = ""
+
+    private var highlightedSubtitle: AttributedString {
+        var text = AttributedString(subtitle)
+        if result.excerpt != nil, !query.isEmpty,
+           let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[range].foregroundColor = .white
+            text[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return text
+    }
 
     /// The selected row says what its modifier keys do.
     private var subtitle: String {
+        if let excerpt = result.excerpt {
+            return (excerpt.page.map { "p. \($0) · " } ?? "") + excerpt.text
+        }
         guard selected else { return result.subtitle }
         switch result.kind {
         case .loadout: return "⏎ Apply   ⌥⏎ Preview   ⇧⏎ Clear + Apply"
@@ -216,7 +231,7 @@ struct SearchRowView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(highlightedSubtitle)
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(1)

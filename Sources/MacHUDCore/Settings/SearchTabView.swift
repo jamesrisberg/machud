@@ -29,6 +29,29 @@ final class SearchTabModel: ObservableObject {
         var id: String { appID }
     }
 
+    @Published private(set) var scope = DocumentScope()
+    var saveScope: ((DocumentScope) -> String?)?
+
+    func updateScope(_ change: (inout DocumentScope) throws -> Void) {
+        var updated = scope
+        do {
+            try change(&updated)
+            guard let saveScope else { return }
+            if let error = saveScope(updated) { Toast.show("Cannot save search folders", detail: error, seconds: 4) }
+            reload()
+        } catch {
+            Toast.show("Choose a readable local folder outside hidden and Library directories", seconds: 4)
+        }
+    }
+
+    func chooseFolder() {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.prompt = "Add Folder"
+        if picker.runModal() == .OK, let url = picker.url { updateScope { try $0.add(url) } }
+    }
+
     @Published private(set) var searchHotKey: HUDHotKey?
     @Published private(set) var tapMilliseconds: Int = Hotkeys.defaultTapMilliseconds
     @Published private(set) var providers: [Provider] = []
@@ -44,6 +67,7 @@ final class SearchTabModel: ObservableObject {
 
     func reload() {
         let config = configProvider()
+        scope = config.documentSearch ?? DocumentScope()
         let hotkeys = config.hotkeys ?? .defaults
         searchHotKey = hotkeys.search.flatMap { $0.isNone ? nil : $0 }
         tapMilliseconds = Int((hotkeys.tapThreshold * 1000).rounded())
@@ -136,6 +160,26 @@ struct SearchTabView: View {
                     sourceRow(symbol: "app.badge", title: "Applications", detail: "Indexed from Applications folders and ranked by launch frequency.")
                     sourceRow(symbol: "rectangle.3.group", title: "Loadouts", detail: "Apply, preview (⌥↩), or clear and apply (⇧↩).")
                     sourceRow(symbol: "doc.text.magnifyingglass", title: "Files", detail: "Queried live from Spotlight for queries of two or more characters.")
+                }
+
+                Section("Document contents") {
+                    Toggle("Search inside selected folders", isOn: Binding(
+                        get: { model.scope.active },
+                        set: { enabled in model.updateScope { $0.enabled = enabled } }
+                    )).disabled(model.scope.roots.isEmpty)
+                    Text("After you pause, Spotlight matches fill unused file rows. Type in: to search only document text. Adding a folder enables search and local excerpts.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(model.scope.roots, id: \.self) { path in
+                        HStack {
+                            Text((path as NSString).abbreviatingWithTildeInPath)
+                                .lineLimit(1).truncationMode(.middle).help(path)
+                            Spacer()
+                            Button("Remove") {
+                                model.updateScope { scope in scope.roots.removeAll { $0 == path } }
+                            }
+                        }
+                    }
+                    Button("Add Folder…") { model.chooseFolder() }
                 }
 
                 Section("App Search Providers") {

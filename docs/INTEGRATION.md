@@ -182,3 +182,20 @@ each running app's `hotkeys` event before reading `state`/`hello`. Isolated inst
 `MACHUD_HOST_FILE` (or `MACHUD_CONFIG`, which places `host.json` beside it) and `MACHUD_NO_HOTKEYS=1`
 so they do not take over the live family apps' shortcuts. Running apps that declare `search` in
 their manifest answer the `search` verb with rows MacHUD merges into the search bar.
+
+## Continuing a search in Sift
+
+On explicit expansion (⌘O or `search expand`), MacHUD checks the discovered Sift browser
+panel for the appropriate action and sends it through the supervisor. Sift may launch on demand.
+Both actions use the `action` verb with `name=`, `q=` and an optional `selected=` path.
+
+- `find` opens a live home-folder filename search using the shared HUDFileSearch predicate.
+- `findResults` opens an ordered snapshot for content-only queries and mixed queries eligible
+  for document search. MacHUD collects a larger file-only result set and passes `snapshot=`
+  as the JSON string encoded by `FileSearchSnapshot` (version 1, `paths`, `truncated`, at most
+  100 distinct absolute paths and 256 KiB). It sends no passages or document bytes. Sift
+  filters the snapshot locally. Repeat the search in MacHUD to refresh it.
+
+Back restores the previous folder. Unsupported actions report an error. A failed handoff
+restores the original search unless the user has already reopened the bar. See the
+[search API](API.md#search-bar) for query modes and the excerpt disclosure rules.

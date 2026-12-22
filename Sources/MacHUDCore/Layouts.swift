@@ -444,6 +444,8 @@ struct Config: Codable, Equatable {
     var widgets: WidgetsConfig? = nil
     /// Per-command shortcut overrides keyed by `"<appID>/<commandID>"`; `{"key": ""}` disables.
     var shortcuts: [String: HotKey]? = nil
+    /// Only explicitly selected folders participate in document text searches.
+    var documentSearch: DocumentScope?
 
     /// Blank by default: the editor opens on first trigger so you draw your own.
     static let defaults = Config(gap: 0, trigger: .shift, grid: .default, layouts: [], loadouts: [],
@@ -482,6 +484,7 @@ struct Config: Codable, Equatable {
         catalog = try c.decodeIfPresent(CatalogConfig.self, forKey: .catalog)
         widgets = try c.decodeIfPresent(WidgetsConfig.self, forKey: .widgets)
         shortcuts = try c.decodeIfPresent([String: HotKey].self, forKey: .shortcuts)
+        documentSearch = try c.decodeIfPresent(DocumentScope.self, forKey: .documentSearch)
     }
 }
 
@@ -563,14 +566,20 @@ final class LayoutStore {
 
     /// Persist a new config (also applied immediately).
     func save(_ newConfig: Config) {
-        config = Self.withRegionIDs(newConfig)
+        let candidate = Self.withRegionIDs(newConfig)
         loadError = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             try FileManager.default.createDirectory(at: Self.configDirectory, withIntermediateDirectories: true)
-            try encoder.encode(config).write(to: Self.configURL, options: .atomic)
+            try encoder.encode(candidate).write(to: Self.configURL, options: .atomic)
+            config = candidate
         } catch {
+            // Never publish broader document access when its settings failed to persist.
+            // Other settings retain their normal in-memory behavior after a disk failure.
+            var fallback = candidate
+            fallback.documentSearch = nil
+            config = fallback
             loadError = "\(error)"
             NSLog("MacHUD: failed to save %@: %@", Self.configURL.path, "\(error)")
         }
@@ -609,6 +618,9 @@ final class LayoutStore {
                 try? encoder.encode(withIDs).write(to: Self.configURL, options: .atomic)
             }
         } catch {
+            // A broken external edit may have removed a grant. Stop existing requests
+            // through onChange and leave the file intact until it can be decoded.
+            config.documentSearch = nil
             loadError = "\(error)"
             NSLog("MacHUD: failed to load %@: %@", Self.configURL.path, "\(error)")
         }

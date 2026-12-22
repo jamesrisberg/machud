@@ -10,12 +10,14 @@ protocol SearchBarPresenting: AnyObject {
     var selectedFile: String? { get }
     var previewVisible: Bool { get }
     func performFileAction(_ action: SearchFileAction) -> String?
+    func expandSearch(done: @escaping (String?) -> Void)
     func hide()
     /// Renders the bar showing `results` for `query` to a PNG, offscreen.
     func writeSnapshot(to url: URL, query: String, results: [SearchResult]) throws
 }
 
 extension SearchBarPresenting {
+    func expandSearch(done: @escaping (String?) -> Void) { done("Sift unavailable") }
     var selectedFile: String? { nil }
     var previewVisible: Bool { false }
     func performFileAction(_ action: SearchFileAction) -> String? { "File actions unavailable" }
@@ -26,7 +28,8 @@ extension SearchBarPresenting {
 /// `search snapshot path= [query=]`.
 @MainActor
 final class SearchControl {
-    static let actions = ["state", "show", "hide", "query", "snapshot", "copy", "preview", "expand"]
+    var saveScope: ((DocumentScope) -> String?)?
+    static let actions = ["sources", "roots", "state", "show", "hide", "query", "snapshot", "copy", "preview", "expand"]
 
     let engine: SearchEngine
     private(set) weak var bar: SearchBarPresenting?
@@ -61,11 +64,41 @@ final class SearchControl {
         // `machud search show query=saf` arrives as `_: show, show: 1, query: saf`.
         let action = args["action"].flatMap { $0 == "1" ? nil : $0 } ?? args["_"]
             ?? Self.actions.first { args[$0] == "1" } ?? "state"
+        let mode = args["mode"].flatMap(SearchRequest.Mode.init(rawValue:))
+        if args["mode"] != nil && mode == nil {
+            done(["ok": false, "error": "mode must be mixed, name or content"])
+            return
+        }
         switch action {
+        case "sources", "roots":
+            var scope = engine.documentScope()
+            if action == "roots" {
+                do {
+                    let operations = ["add", "remove", "enabled"].filter { args[$0] != nil }
+                    guard operations.count <= 1 else { throw CocoaError(.validationMultipleErrors) }
+                    if let path = args["add"] {
+                        guard path.hasPrefix("/") else { throw CocoaError(.fileReadInvalidFileName) }
+                        try scope.add(URL(filePath: path))
+                    } else if let path = args["remove"] {
+                        guard scope.roots.contains(path) else { throw CocoaError(.fileNoSuchFile) }
+                        scope.roots.removeAll { $0 == path }
+                    } else if let enabled = args["enabled"] {
+                        guard ["0", "1"].contains(enabled) else { throw CocoaError(.fileReadInvalidFileName) }
+                        scope.enabled = enabled == "1"
+                    }
+                    if !operations.isEmpty {
+                        guard let saveScope else { done(["ok": false, "error": "Read only"]); return }
+                        if let error = saveScope(scope) { done(["ok": false, "error": error]); return }
+                    }
+                } catch { done(["ok": false, "error": "Use add=/folder, remove=/folder or enabled=0|1 with a readable local directory"]); return }
+            }
+            done(["ok": true, "enabled": scope.active, "roots": scope.roots,
+                  "unavailable": scope.roots.filter { !DocumentScope.eligibleRoot(URL(filePath: $0)) }])
         case "state":
             done(state)
         case "show":
-            bar?.show(query: Self.value(args, "query", action: action))
+            let text = Self.value(args, "query", action: action)
+            bar?.show(query: mode == nil ? text : SearchRequest.field(text ?? "", mode: mode))
             done(state)
         case "hide":
             bar?.hide()
@@ -76,6 +109,13 @@ final class SearchControl {
                 done(["ok": false, "error": "Search bar closed or selection changed"])
                 return
             }
+            if fileAction == .expand {
+                bar.expandSearch { [self] error in
+                    if let error { done(["ok": false, "error": error]) }
+                    else { done(state) }
+                }
+                return
+            }
             if let error = bar.performFileAction(fileAction) { done(["ok": false, "error": error]) }
             else { done(state) }
         case "query":
@@ -83,8 +123,19 @@ final class SearchControl {
                 done(["ok": false, "error": "search query needs text=<text>"]); return
             }
             let files = !["0", "false", "no", "off"].contains((args["files"] ?? "1").lowercased())
-            engine.collect(text, files: files, timeout: collectTimeout) { results in
-                done(["ok": true, "query": text, "results": Self.json(results)])
+            let field = SearchRequest.field(text, mode: mode)
+            guard !SearchRequest(field).text.isEmpty else {
+                done(["ok": false, "error": "Enter a query after the prefix"])
+                return
+            }
+            guard files || SearchRequest(field).mode == .mixed else {
+                done(["ok": false, "error": "File-only search requires files=1"])
+                return
+            }
+            var status = "skipped"
+            engine.collect(field, files: files, timeout: collectTimeout, status: { status = $0 }) { results in
+                let rows = Self.disclosed(results, args: args)
+                done(["ok": true, "query": text, "content": status, "results": Self.json(rows)])
             }
         case "snapshot":
             guard let path = Self.value(args, "path", action: action), !path.isEmpty else {
@@ -92,10 +143,12 @@ final class SearchControl {
             }
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             let query = Self.value(args, "query", action: action) ?? bar?.query ?? ""
-            engine.collect(query, timeout: collectTimeout) { [weak bar] results in
+            let field = SearchRequest.field(query, mode: mode)
+            engine.collect(field, timeout: collectTimeout) { [weak bar] hits in
+                let results = Self.disclosed(hits, args: args)
                 do {
                     guard let bar else { throw CocoaError(.fileWriteUnknown) }
-                    try bar.writeSnapshot(to: url, query: query, results: results)
+                    try bar.writeSnapshot(to: url, query: field, results: results)
                     done(["ok": true, "path": url.path, "query": query, "results": Self.json(results)])
                 } catch {
                     done(["ok": false, "error": "could not write \(url.path): \(error)"])
@@ -106,8 +159,26 @@ final class SearchControl {
         }
     }
 
+    func cancelDocumentRequests() {
+        (engine.content as? DocumentSearch)?.invalidate()
+    }
+
+    private static func disclosed(_ hits: [SearchResult], args: [String: String]) -> [SearchResult] {
+        guard args["excerpts"] != "1" else { return hits }
+        return hits.map { hit in
+            var row = hit
+            row.excerpt = nil
+            return row
+        }
+    }
+
     /// Each result's JSON with its 1-based `rank` (the row it shows on).
     static func json(_ results: [SearchResult]) -> [[String: Any]] {
-        results.enumerated().map { i, r in r.json.merging(["rank": i + 1]) { a, _ in a } }
+        results.enumerated().map { i, r in
+            var row = r.json
+            row["rank"] = i + 1
+            row["excerpt"] = r.excerpt?.text
+            return row
+        }
     }
 }
