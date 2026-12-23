@@ -6,6 +6,8 @@ also finds, supervises and hosts the sibling HUD apps. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Added
 - On Apple silicon, try Semantic Search in Settings → Search → Experimental. Download the optional local model, choose folders and build an index. Type `meaning: payment failed` to find related files and screenshots. Ordinary searches stay the same.
 - Choose local folders in Settings → Search to find words inside indexed documents. Type `in:` for contents only or `name:` for filenames. See matching passages and preview the matching PDF page when available.
