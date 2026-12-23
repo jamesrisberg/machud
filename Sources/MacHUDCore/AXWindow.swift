@@ -1,67 +1,11 @@
 import AppKit
 import ApplicationServices
+import HUDKit
 
-enum Accessibility {
-    static var isTrusted: Bool { AXIsProcessTrusted() }
+typealias Accessibility = HUDAccessibility
 
-    // A positive AXIsProcessTrusted can cover just one app on macOS 27.3.
-    // Keep those windows usable even when the user limits the grant.
-    enum Scope: String {
-        case none, selectedApps, systemWide
-
-        static var current: Scope {
-            guard Accessibility.isTrusted else { return .none }
-            if #available(macOS 27.3, *) {
-                let options = [kAXTrustedCheckOptionTargetBundleIdentifier as String:
-                               kAXTrustedCheckTargetAllApplications] as CFDictionary
-                if !AXIsProcessTrustedWithOptions(options) { return .selectedApps }
-            }
-            return .systemWide
-        }
-
-        var description: String {
-            switch self {
-            case .none: return "missing"
-            case .selectedApps: return "selected apps"
-            case .systemWide: return "system-wide"
-            }
-        }
-    }
-
-    static var paneName: String {
-        if #available(macOS 27.3, *) { return "System & App Protection Override" }
-        if #available(macOS 27, *) { return "Device Control and Data Access" }
-        return "Accessibility"
-    }
-
-    static var instructions: String {
-        "In Privacy & Security › \(paneName), enable MacHUD. If it’s missing, click + and select MacHUD."
-    }
-
-    // On macOS 27.3 the prompt option alone can silently leave the app off the list.
-    static var usesSettingsForRequests: Bool {
-        if #available(macOS 27.3, *) { return true }
-        return false
-    }
-
-    /// Only explicit requests open Settings. Launch must never steal focus.
-    static func requestFromUser(repeated: Bool = false) {
-        if usesSettingsForRequests || repeated { openSettings() }
-        else { requestTrust() }
-    }
-
-    /// Asks macOS to prompt if supported. The result is the current trust state.
-    @discardableResult
-    static func requestTrust() -> Bool {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
-    }
-
-    static func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
-    }
+extension HUDAccessibility {
+    static var instructions: String { instructions(for: "MacHUD") }
 }
 
 /// Coordinate helpers. AX uses a top-left origin on the primary display;
