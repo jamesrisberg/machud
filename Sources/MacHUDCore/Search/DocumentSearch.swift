@@ -188,8 +188,30 @@ final class DocumentSearch: FileSearching {
     }
 
     static func predicate(_ text: String) -> NSPredicate {
-        let parts = FileNameQuery.terms(text).map { NSPredicate(format: "%K CONTAINS[cd] %@", "kMDItemTextContent", $0) }
-        return parts.count == 1 ? parts[0] : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        all(FileNameQuery.terms(text).map { NSPredicate(format: "%K CONTAINS[cd] %@", "kMDItemTextContent", $0) })
+    }
+
+    /// `NSMetadataQuery` raises an exception when it starts with a compound predicate of one
+    /// part, so a single part stands alone.
+    private nonisolated static func all(_ parts: [NSPredicate]) -> NSPredicate {
+        parts.count == 1 ? parts[0] : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+    }
+
+    /// Matches only where a word starts, which Spotlight answers from its index in well under a
+    /// tenth of the time `predicate` takes to look inside every word. Nil when the text holds a
+    /// character `LIKE` reads as a pattern.
+    nonisolated static func wordStartPredicate(_ text: String) -> NSPredicate? {
+        let terms = FileNameQuery.terms(text)
+        guard !terms.isEmpty, !text.contains(where: { "*?\\".contains($0) }) else { return nil }
+        return all(terms.map { NSPredicate(format: "%K LIKE[cd] %@", "kMDItemTextContent", $0 + "*") })
+    }
+
+    /// The full query's hits, completed with the word-start hits it had not reached when it
+    /// timed out.
+    nonisolated static func completing(_ hits: [FileHit], outcome: String, with early: [FileHit], limit: Int) -> [FileHit] {
+        guard outcome == "timeout" else { return hits }
+        let found = Set(hits.map(\.path))
+        return Array((hits + early.filter { !found.contains($0.path) }).prefix(limit))
     }
 
     func search(_ query: String, limit: Int, completion: @escaping ([FileHit]) -> Void) -> SearchCancellable {
@@ -206,9 +228,11 @@ final class DocumentSearch: FileSearching {
                 return
             }
             let task = SpotlightFileSearch.Query(query: query, limit: limit, timeout: 1.5, roots: roots) {
-                [weak request] hits in
+                [weak request] found in
                 guard let request else { return }
                 let outcome = request.metadata?.outcome ?? "complete"
+                let hits = Self.completing(found, outcome: outcome, with: request.early, limit: limit)
+                request.wordStart?.cancel()
                 request.work = Task { [weak request] in
                     guard !Task.isCancelled, current == scope() else { request?.finish("changed", []); return }
                     let allowed = await Task.detached(priority: .userInitiated) {
@@ -236,6 +260,12 @@ final class DocumentSearch: FileSearching {
                 }
             }
             request.metadata = task
+            if let predicate = Self.wordStartPredicate(query) {
+                let early = SpotlightFileSearch.Query(query: query, limit: limit, timeout: 1.5, roots: roots,
+                                                      predicate: predicate) { [weak request] in request?.early = $0 }
+                request.wordStart = early
+                early.start()
+            }
             task.start()
         }
         return request
@@ -251,6 +281,9 @@ final class DocumentSearch: FileSearching {
 
     final class DocumentRequest: SearchCancellable {
         var fallback: [FileHit] = []
+        /// Hits of the word-start query, for when the full one times out.
+        var early: [FileHit] = []
+        var wordStart: SearchCancellable?
         var metadata: SearchCancellable?
         var work: Task<Void, Never>?
         var outcome = "complete"
@@ -278,6 +311,8 @@ final class DocumentSearch: FileSearching {
             reply = nil
             fallback = []
             deadline?.invalidate()
+            wordStart?.cancel()
+            early = []
             metadata?.cancel()
             work?.cancel()
         }

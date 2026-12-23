@@ -23,6 +23,30 @@ final class ContentSearchTests: XCTestCase {
         }
     }
 
+    func testATimeoutKeepsTheWordStartHits() {
+        func hit(_ path: String) -> FileHit { FileHit(path: path, name: path, lastUsed: nil) }
+        let early = [hit("/a"), hit("/b"), hit("/c")]
+        func paths(_ found: [FileHit], _ outcome: String, limit: Int = 9) -> [String] {
+            DocumentSearch.completing(found, outcome: outcome, with: early, limit: limit).map(\.path)
+        }
+        XCTAssertEqual(paths([], "timeout"), ["/a", "/b", "/c"])
+        XCTAssertEqual(paths([hit("/b")], "timeout"), ["/b", "/a", "/c"], "each file once")
+        XCTAssertEqual(paths([hit("/b")], "timeout", limit: 2), ["/b", "/a"])
+        XCTAssertEqual(paths([hit("/z")], "complete"), ["/z"], "a finished query stands on its own")
+    }
+
+    func testWordStartPredicateTakesTheTextLiterally() {
+        let body = ["kMDItemTextContent": "Payment failed"]
+        XCTAssertEqual(DocumentSearch.wordStartPredicate("payment")?.evaluate(with: body), true)
+        XCTAssertFalse(DocumentSearch.wordStartPredicate("payment") is NSCompoundPredicate,
+                       "NSMetadataQuery raises on a compound of one part")
+        XCTAssertTrue(DocumentSearch.wordStartPredicate("payment failed") is NSCompoundPredicate)
+        XCTAssertNil(DocumentSearch.wordStartPredicate("pay*"))
+        XCTAssertNil(DocumentSearch.wordStartPredicate("a?b"))
+        XCTAssertNil(DocumentSearch.wordStartPredicate("a\\b"))
+        XCTAssertNil(DocumentSearch.wordStartPredicate("  "))
+    }
+
     func testScopesAndLinks() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         let allowed = base.appendingPathComponent("docs")

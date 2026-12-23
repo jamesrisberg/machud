@@ -390,7 +390,8 @@ separately or return paths for other formats. An indexed hit alone does not veri
 Scanned pages require existing indexed text. Spotlight mode performs no OCR or background indexing.
 
 The `content` field of `search query` is `skipped`, `complete`, `timeout`, `unavailable` or
-`changed` (scope changed). A timeout can include partial results. A completed query with no
+`changed` (scope changed). A timeout can include partial
+results: files where a word starts with the text are found first, matches inside words can be missing. A completed query with no
 hits cannot distinguish an unindexed folder from a folder with no matches. Folder availability
 checks local readability, not index coverage. Document search excludes hidden paths,
 `~/Library`, app contents, `node_modules`, links out of scope and undownloaded placeholders.
