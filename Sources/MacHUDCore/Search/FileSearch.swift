@@ -55,13 +55,14 @@ final class SpotlightFileSearch: FileSearching {
         private var observers: [NSObjectProtocol] = []
         private var timer: Timer?
 
-        init(query text: String, limit: Int, timeout: TimeInterval, roots: [URL]? = nil, completion: @escaping ([FileHit]) -> Void) {
+        init(query text: String, limit: Int, timeout: TimeInterval, roots: [URL]? = nil,
+             predicate: NSPredicate? = nil, completion: @escaping ([FileHit]) -> Void) {
             self.limit = limit
             self.timeout = timeout
             self.completion = completion
             self.text = text
             documents = roots != nil
-            query.predicate = documents ? DocumentSearch.predicate(text) : SpotlightFileSearch.predicate(text)
+            query.predicate = predicate ?? (documents ? DocumentSearch.predicate(text) : SpotlightFileSearch.predicate(text))
             if let roots { query.searchScopes = roots }
             else { query.searchScopes = [NSMetadataQueryUserHomeScope] }
             query.sortDescriptors = [NSSortDescriptor(key: "kMDItemLastUsedDate", ascending: false)]
