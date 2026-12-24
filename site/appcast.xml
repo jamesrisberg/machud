@@ -4,28 +4,28 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>MacHUD</title>
         <item>
-            <title>0.6.4</title>
-            <pubDate>Sun, 20 Dec 2026 17:44:30 -0500</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.6.4</sparkle:fullReleaseNotesLink>
-            <sparkle:version>437</sparkle:version>
-            <sparkle:shortVersionString>0.6.4</sparkle:shortVersionString>
+            <title>0.7.0</title>
+            <pubDate>Wed, 23 Dec 2026 19:58:27 -0500</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/jamesrisberg/machud/releases/tag/v0.7.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>450</sparkle:version>
+            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description sparkle:format="markdown"><![CDATA[### Added
-- Tool Dock: multi-panel apps with a single hover panel alongside windowed panels now keep that
-  hover panel hoverable from the dock.
+- On Apple silicon, try Semantic Search in Settings → Search → Experimental. Download the optional local model, choose folders and build an index. Type `meaning: payment failed` to find related files and screenshots. Ordinary searches stay the same.
+- Choose local folders in Settings → Search to find words inside indexed documents. Type `in:` for contents only or `name:` for filenames. See matching passages and preview the matching PDF page when available.
+- Preview a file with Space after moving to it or with ⌘Y, copy it with ⌘C, and continue a search in Sift with ⌘O.
+- Search for files by typing parts of their names in any order, including across punctuation.
 
 ### Fixed
-- Tool Dock: stopped saving a windowed dashboard's frame as the hover panel's size on
-  multi-panel apps.
-- Rebuilt against HUDKit 0.6.1: windowed `HUDPanelWindow`s now clamp to the display's
-  `visibleFrame` and automatically re-fit after display unplug or wake so the top bar cannot
-  get stranded above the menu bar.
+- On macOS 27.3, requesting window control opens System & App Protection Override and
+  explains how to add MacHUD. The Permissions menu and setup guide show whether MacHUD
+  can control selected apps or the whole Mac.
 ]]></description>
-            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.6.4/MacHUD-0.6.4.zip" length="30059549" type="application/octet-stream" sparkle:edSignature="xiP5NXv20m0jqWrbt59rN8j1GdSLRI5ZW2y5r0abUcLbbOXKCUJfJl9tqb5uCBhXclSUVCMdxq/hfooNhQeWDQ=="></enclosure>
+            <enclosure url="https://github.com/jamesrisberg/machud/releases/download/v0.7.0/MacHUD-0.7.0.zip" length="30289633" type="application/octet-stream" sparkle:edSignature="EHvyWKyEpSfZsYIVnWt7YbL4rVCbr+0SYbkKASZ/bY1Dobi1+6CGFmSABBfaupo1cI5uOGI+ixb/pGIPgn2ZCA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: K7xKaIrJfrom03DrN6HT2XFvNIBh4+2wBEaDDymu/3lPjAqZ4NoDEPPxCslvLzkqj+5MtfQfuk7nY7oBim3TAQ==
-length: 1807
+edSignature: 7ZigjEyU0QKMZ+yECf6pLII763OlQ0BlCzI9mVoBBcd72r6KlYkqPpoOCKpSmE00u+1px4mPzPAgBTFXvAtyBQ==
+length: 2253
 -->
